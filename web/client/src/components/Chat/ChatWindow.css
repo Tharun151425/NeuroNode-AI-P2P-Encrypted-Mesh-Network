@@ -1,0 +1,24 @@
+.chat-window {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  overflow-y: auto;
+  position: relative;
+}
+
+.chat-window.empty,
+.chat-window.loading {
+  justify-content: center;
+  align-items: center;
+}
+
+.messages-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.text-accent {
+  color: var(--accent-primary);
+}

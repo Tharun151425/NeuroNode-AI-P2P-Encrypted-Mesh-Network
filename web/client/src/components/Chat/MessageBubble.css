@@ -1,0 +1,145 @@
+.message-wrapper {
+  display: flex;
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+
+.message-wrapper.mine {
+  justify-content: flex-end;
+}
+
+.message-wrapper.theirs {
+  justify-content: flex-start;
+}
+
+.message-bubble {
+  max-width: 75%;
+  min-width: 120px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  position: relative;
+  /* Entrance animation based on Remotion principles */
+  animation: slideUpFade var(--duration-normal) var(--ease-out) backwards;
+}
+
+/* Stagger entrance based on DOM order implicitly if possible, or just standard enter */
+@keyframes slideUpFade {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.message-wrapper.mine .message-bubble {
+  background: rgba(0, 240, 255, 0.1);
+  border: 1px solid rgba(0, 240, 255, 0.2);
+  border-bottom-right-radius: 2px;
+}
+
+.message-wrapper.theirs .message-bubble {
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--border-glass);
+  border-bottom-left-radius: 2px;
+}
+
+.message-time {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  text-align: right;
+  margin-top: 4px;
+  user-select: none;
+}
+
+.message-text {
+  font-size: 0.95rem;
+  line-height: 1.4;
+  word-wrap: break-word;
+}
+
+/* Clipboard specific */
+.message-clipboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.clipboard-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--border-glass);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+
+.clipboard-content {
+  font-size: 0.85rem;
+  background: rgba(0, 0, 0, 0.3);
+  padding: var(--space-1);
+  border-radius: 4px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+/* File specific */
+.message-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.file-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  max-width: 250px;
+}
+
+.file-size {
+  font-size: 0.75rem;
+}
+
+.file-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-1);
+  gap: var(--space-2);
+}
+
+.file-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+
+.btn-download {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border-glass);
+  color: var(--text-primary);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+
+.btn-download:hover {
+  background: rgba(255, 255, 255, 0.2);
+}

@@ -1,0 +1,26 @@
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--space-6);
+  height: 100%;
+  color: var(--text-muted);
+}
+
+.empty-state-icon {
+  margin-bottom: var(--space-3);
+  color: var(--border-glass); /* very dim */
+  opacity: 0.5;
+}
+
+.empty-state-title {
+  color: var(--text-primary);
+  margin-bottom: var(--space-1);
+}
+
+.empty-state-desc {
+  max-width: 300px;
+  font-size: 0.9rem;
+}

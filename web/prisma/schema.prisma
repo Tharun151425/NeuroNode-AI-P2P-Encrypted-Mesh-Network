@@ -1,0 +1,50 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Device {
+  id            String         @id @default(uuid())
+  ip            String         @unique
+  mac           String?
+  hostname      String?
+  isSelf        Boolean        @default(false)
+  lastSeen      DateTime       @default(now())
+  firstSeen     DateTime       @default(now())
+  sentMessages  Message[]      @relation("MessageFrom")
+  recvMessages  Message[]      @relation("MessageTo")
+  sentFiles     FileTransfer[] @relation("FileFrom")
+  recvFiles     FileTransfer[] @relation("FileTo")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+model Message {
+  id             String    @id @default(uuid())
+  fromDeviceId   String
+  toDeviceId     String
+  fromDevice     Device    @relation("MessageFrom", fields: [fromDeviceId], references: [id])
+  toDevice       Device    @relation("MessageTo", fields: [toDeviceId], references: [id])
+  type           String    // "chat" | "clipboard" | "system"
+  text           String
+  timestamp      DateTime  @default(now())
+}
+
+model FileTransfer {
+  id             String    @id @default(uuid())
+  fromDeviceId   String
+  toDeviceId     String
+  fromDevice     Device    @relation("FileFrom", fields: [fromDeviceId], references: [id])
+  toDevice       Device    @relation("FileTo", fields: [toDeviceId], references: [id])
+  filename       String    // stored filename on disk (may be renamed)
+  originalName   String    // original filename as sent by sender
+  size           Int       // bytes
+  status         String    // "pending" | "transferring" | "complete" | "failed"
+  filePath       String?   // local path to saved file (only on receiver side)
+  timestamp      DateTime  @default(now())
+}

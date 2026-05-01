@@ -1,2 +1,23 @@
+# Python
 myenv
+
+# IDE
 .vscode
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Environment secrets
+.env
+.env.local
+
+# Prisma
+web/prisma/migrations/
+
+# Uploaded/transferred files
+web/server/uploads/
+
+# OS junk
+.DS_Store
+Thumbs.db
