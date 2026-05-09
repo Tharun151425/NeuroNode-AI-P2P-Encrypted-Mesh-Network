@@ -21,3 +21,4 @@ web/server/uploads/
 # OS junk
 .DS_Store
 Thumbs.db
+p.txt

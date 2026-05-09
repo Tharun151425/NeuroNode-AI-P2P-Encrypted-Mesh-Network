@@ -1,0 +1,13 @@
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.1,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:10:21.529Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.2,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:10:21.531Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.3,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:10:21.531Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.1,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:12:38.848Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.2,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:12:38.850Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.3,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:12:38.852Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"disconnect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.4,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:12:46.477Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"disconnect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.5,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:12:46.479Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"disconnect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.6,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:12:46.479Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.1,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:13:52.453Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.2,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:13:52.455Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.3,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:13:52.456Z"}
+{"sourceIp":"127.0.0.1","destIp":null,"eventType":"connect","payloadSize":0,"fileExtension":null,"entropy":null,"frequency":0.1,"isAnomalous":false,"anomalyType":null,"timestamp":"2026-05-09T18:15:52.456Z"}

@@ -1,0 +1,180 @@
+.network-graph-container {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.03), transparent 50%);
+}
+
+.network-svg {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.network-svg:active { cursor: grabbing; }
+
+.graph-link {
+  stroke: rgba(0, 240, 255, 0.12);
+  stroke-dasharray: 4 2;
+}
+
+.graph-node { cursor: pointer; }
+.graph-node:hover circle { filter: brightness(1.3); }
+
+/* Status Bar */
+.graph-status-bar {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--space-3);
+  padding: 8px 20px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  z-index: 10;
+}
+
+.status-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.status-dot-small {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.status-dot-small.online { background: var(--accent-success); }
+.status-dot-small.offline { background: var(--accent-danger); }
+
+/* Node Info Panel */
+.node-info-panel {
+  position: absolute;
+  bottom: var(--space-3);
+  right: var(--space-3);
+  width: 280px;
+  padding: var(--space-2);
+  border-radius: var(--radius-lg);
+  z-index: 10;
+}
+
+.node-info-panel h4 {
+  margin-bottom: 12px;
+  font-size: 16px;
+  color: var(--text-primary);
+}
+
+.close-btn {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-glass);
+}
+.info-row:last-child { border: none; }
+
+.info-row .label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.info-row .value { font-size: 13px; }
+.text-success { color: var(--accent-success); }
+.text-danger { color: var(--accent-danger); }
+
+.score-bar-container {
+  position: relative;
+  width: 120px;
+  height: 8px;
+  background: rgba(255,255,255,0.06);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.score-bar {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.5s var(--ease-out);
+}
+.score-text {
+  position: absolute;
+  right: -36px;
+  top: -4px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.threat-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--accent-danger);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+/* Quarantine Alert Banner */
+.quarantine-alert-banner {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: var(--radius-md);
+  color: #fca5a5;
+  font-size: 13px;
+  z-index: 20;
+  animation: slideDown 0.3s var(--ease-out);
+}
+
+@keyframes slideDown {
+  from { transform: translateX(-50%) translateY(-20px); opacity: 0; }
+  to { transform: translateX(-50%) translateY(0); opacity: 1; }
+}
+
+/* Legend */
+.graph-legend {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 11px;
+  z-index: 10;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}

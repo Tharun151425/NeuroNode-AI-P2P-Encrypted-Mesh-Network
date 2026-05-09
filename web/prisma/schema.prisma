@@ -1,28 +1,42 @@
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "sqlite"
+  url      = "file:./dev.db"
 }
 
 generator client {
   provider = "prisma-client-js"
 }
 
+// ─── DEVICES (NODES) ────────────────────────────────────────────────────────
+
 model Device {
   id            String         @id @default(uuid())
   ip            String         @unique
   mac           String?
   hostname      String?
+  displayName   String?        // User-chosen display name
+  avatarColor   String?        // Hex color for avatar circle (no image storage needed)
   isSelf        Boolean        @default(false)
+  isQuarantined Boolean        @default(false)
+  quarantineReason String?
   lastSeen      DateTime       @default(now())
   firstSeen     DateTime       @default(now())
-  sentMessages  Message[]      @relation("MessageFrom")
-  recvMessages  Message[]      @relation("MessageTo")
-  sentFiles     FileTransfer[] @relation("FileFrom")
-  recvFiles     FileTransfer[] @relation("FileTo")
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+
+  // Relations
+  sentMessages   Message[]      @relation("MessageFrom")
+  recvMessages   Message[]      @relation("MessageTo")
+  sentFiles      FileTransfer[] @relation("FileFrom")
+  recvFiles      FileTransfer[] @relation("FileTo")
+  groupMembers   GroupMember[]
+  groupMessages  GroupMessage[]
+  createdGroups  Group[]        @relation("GroupCreator")
+  sentInvites    GroupInvite[]   @relation("InviteFrom")
+  recvInvites    GroupInvite[]   @relation("InviteTo")
 }
+
+// ─── DIRECT MESSAGES ────────────────────────────────────────────────────────
 
 model Message {
   id             String    @id @default(uuid())
@@ -32,8 +46,11 @@ model Message {
   toDevice       Device    @relation("MessageTo", fields: [toDeviceId], references: [id])
   type           String    // "chat" | "clipboard" | "system"
   text           String
+  deleted        Boolean   @default(false)
   timestamp      DateTime  @default(now())
 }
+
+// ─── FILE TRANSFERS ─────────────────────────────────────────────────────────
 
 model FileTransfer {
   id             String    @id @default(uuid())
@@ -41,10 +58,83 @@ model FileTransfer {
   toDeviceId     String
   fromDevice     Device    @relation("FileFrom", fields: [fromDeviceId], references: [id])
   toDevice       Device    @relation("FileTo", fields: [toDeviceId], references: [id])
-  filename       String    // stored filename on disk (may be renamed)
-  originalName   String    // original filename as sent by sender
-  size           Int       // bytes
-  status         String    // "pending" | "transferring" | "complete" | "failed"
-  filePath       String?   // local path to saved file (only on receiver side)
+  filename       String
+  originalName   String
+  size           Int
+  status         String    // "pending" | "transferring" | "complete" | "failed" | "corrupt"
+  filePath       String?
   timestamp      DateTime  @default(now())
+}
+
+// ─── GROUPS (CHAT ROOMS) ────────────────────────────────────────────────────
+
+model Group {
+  id          String         @id @default(uuid())
+  name        String         @unique
+  description String?
+  avatarColor String?        // Hex color for group avatar
+  creatorId   String
+  creator     Device         @relation("GroupCreator", fields: [creatorId], references: [id])
+  createdAt   DateTime       @default(now())
+  members     GroupMember[]
+  messages    GroupMessage[]
+  invites     GroupInvite[]
+}
+
+model GroupMember {
+  id        String   @id @default(uuid())
+  groupId   String
+  deviceId  String
+  role      String   @default("member") // "admin" | "member"
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  device    Device   @relation(fields: [deviceId], references: [id])
+  joinedAt  DateTime @default(now())
+
+  @@unique([groupId, deviceId])
+}
+
+model GroupMessage {
+  id           String   @id @default(uuid())
+  groupId      String
+  fromDeviceId String
+  group        Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromDevice   Device   @relation(fields: [fromDeviceId], references: [id])
+  type         String   // "chat" | "file" | "system"
+  text         String
+  deleted      Boolean  @default(false)
+  timestamp    DateTime @default(now())
+}
+
+model GroupInvite {
+  id           String   @id @default(uuid())
+  groupId      String
+  fromDeviceId String
+  toDeviceId   String
+  group        Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  fromDevice   Device   @relation("InviteFrom", fields: [fromDeviceId], references: [id])
+  toDevice     Device   @relation("InviteTo", fields: [toDeviceId], references: [id])
+  status       String   @default("pending") // "pending" | "accepted" | "rejected"
+  createdAt    DateTime @default(now())
+
+  @@unique([groupId, toDeviceId])
+}
+
+// ─── TRAFFIC TELEMETRY (ML FEATURES) ────────────────────────────────────────
+
+model TrafficEvent {
+  id            String   @id @default(uuid())
+  sourceIp      String
+  destIp        String?
+  eventType     String   // "chat" | "file_start" | "file_chunk" | "file_end" | "connect" | "disconnect" | "ping" | "group_msg"
+  payloadSize   Int      @default(0)
+  fileExtension String?
+  entropy       Float?   // Shannon entropy of payload
+  frequency     Float?   // msgs/sec from this source in rolling window
+  isAnomalous   Boolean  @default(false) // Ground truth label (for training)
+  anomalyScore  Float?   // ML prediction score 0.0 - 1.0
+  anomalyType   String?  // "worm" | "exfiltration" | "ddos" | null
+  timestamp     DateTime @default(now())
+
+  @@index([sourceIp, timestamp])
+  @@index([timestamp])
 }

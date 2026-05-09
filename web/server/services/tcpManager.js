@@ -32,6 +32,9 @@ const reconnectAttempts = new Map(); // Map<ip, number>
 const manualDisconnects = new Set(); // IPs that were manually disconnected
 const reconnectTimers = new Map();   // Map<ip, timeoutId>
 
+// ─── QUARANTINE BLOCKLIST ────────────────────────────────────────────────────
+const blockedIps = new Set();
+
 // ─── DB HELPERS ──────────────────────────────────────────────────────────────
 
 async function getSelfDevice() {
@@ -218,11 +221,18 @@ function startServer() {
         let peerIp = socket.remoteAddress.replace(/^.*:/, ''); 
         if (peerIp === '1') peerIp = '127.0.0.1';
         
+        // Reject quarantined/blocked IPs
+        if (blockedIps.has(peerIp)) {
+            console.log(`🚫 Rejected connection from blocked IP: ${peerIp}`);
+            socket.destroy();
+            return;
+        }
+        
         console.log(`Incoming connection from ${peerIp}`);
         setupSocket(socket, peerIp);
     });
 
-    server.listen(TCP_PORT, () => {
+    server.listen(TCP_PORT, '0.0.0.0', () => {
         console.log(`TCP Server listening on port ${TCP_PORT}`);
     });
 }
@@ -279,6 +289,20 @@ function setupSocket(socket, peerIp) {
                         handlePong(peerIp);
                     } else if (msg.type === 'key_exchange') {
                         handleKeyExchange(socket, peerIp, msg.publicKey);
+                    } else if (msg.type === 'group_msg') {
+                        // Group messages from peers — emit for local UI
+                        tcpEvents.emit('group:message', {
+                            id: msg.msgId,
+                            groupId: msg.groupId,
+                            text: msg.text,
+                            type: 'chat',
+                            fromDevice: { ip: msg.fromIp, displayName: msg.fromName },
+                            timestamp: msg.timestamp,
+                            isMine: false
+                        });
+                    } else if (msg.type === 'profile_update') {
+                        // Peer updated their display name / color
+                        handleProfileUpdate(peerIp, msg);
                     } else if (!peerKeys.has(peerIp)) {
                         if (!messageQueue.has(peerIp)) messageQueue.set(peerIp, []);
                         messageQueue.get(peerIp).push(msg);
@@ -318,6 +342,75 @@ function disconnect(ip) {
     cleanupPeer(ip);
 }
 
+// ─── QUARANTINE / BLOCKLIST ─────────────────────────────────────────────────
+
+function blockIp(ip) {
+    blockedIps.add(ip);
+    disconnect(ip);
+    console.log(`🚫 IP ${ip} added to blocklist`);
+}
+
+function unblock(ip) {
+    blockedIps.delete(ip);
+    manualDisconnects.delete(ip);
+    console.log(`✅ IP ${ip} removed from blocklist`);
+}
+
+function isBlocked(ip) {
+    return blockedIps.has(ip);
+}
+
+// ─── PROFILE UPDATE HANDLER ────────────────────────────────────────────────
+
+async function handleProfileUpdate(peerIp, msg) {
+    try {
+        await prisma.device.upsert({
+            where: { ip: peerIp },
+            update: {
+                displayName: msg.displayName || undefined,
+                avatarColor: msg.avatarColor || undefined,
+                lastSeen: new Date()
+            },
+            create: {
+                ip: peerIp,
+                displayName: msg.displayName,
+                avatarColor: msg.avatarColor,
+                isSelf: false
+            }
+        });
+        tcpEvents.emit('device:profile_updated', { ip: peerIp, displayName: msg.displayName, avatarColor: msg.avatarColor });
+    } catch (err) {
+        console.error('Profile update failed:', err.message);
+    }
+}
+
+/**
+ * Broadcast own profile to all connected peers.
+ */
+async function broadcastProfile(displayName, avatarColor) {
+    const self = await getSelfDevice();
+    await prisma.device.update({
+        where: { id: self.id },
+        data: { displayName, avatarColor }
+    });
+    // Invalidate cache
+    cachedSelfDevice = null;
+
+    const payload = JSON.stringify({
+        type: 'profile_update',
+        displayName,
+        avatarColor
+    }) + '\n';
+
+    for (const [ip, socket] of connections) {
+        try {
+            socket.write(payload);
+        } catch (err) {
+            console.error(`Failed to send profile to ${ip}:`, err.message);
+        }
+    }
+}
+
 function getConnections() {
     return Array.from(connections.keys());
 }
@@ -328,6 +421,14 @@ async function handleIncomingMessage(peerIp, msg) {
     // File packets go straight to file transfer — zero DB hits
     if (msg.type.startsWith('file_')) {
         tcpEvents.emit('file:message', { peerIp, msg });
+        // Emit telemetry for file events
+        tcpEvents.emit('telemetry:raw', {
+            sourceIp: peerIp,
+            eventType: msg.type,
+            payloadSize: msg.data ? Buffer.byteLength(msg.data, 'base64') : 0,
+            fileExtension: msg.filename ? require('path').extname(msg.filename).toLowerCase() : null,
+            payload: msg.data
+        });
         return; 
     }
 
@@ -365,6 +466,15 @@ async function handleIncomingMessage(peerIp, msg) {
             timestamp: dbMsg.timestamp, 
             type: msg.type,
             dbId: dbMsg.id
+        });
+
+        // Emit telemetry for ML
+        tcpEvents.emit('telemetry:raw', {
+            sourceIp: peerIp,
+            destIp: selfDevice.ip,
+            eventType: msg.type,
+            payloadSize: msg.text ? Buffer.byteLength(msg.text, 'utf-8') : 0,
+            payload: msg.text
         });
     }
 }
@@ -461,6 +571,10 @@ function getSocket(ip) {
     return connections.get(ip);
 }
 
+function _clearSelfCache() {
+    cachedSelfDevice = null;
+}
+
 module.exports = {
     startServer,
     connectTo,
@@ -473,5 +587,10 @@ module.exports = {
     getSocket,
     getSelfDevice,
     getOrUpsertPeer,
-    getPeerKey
+    getPeerKey,
+    blockIp,
+    unblock,
+    isBlocked,
+    broadcastProfile,
+    _clearSelfCache
 };

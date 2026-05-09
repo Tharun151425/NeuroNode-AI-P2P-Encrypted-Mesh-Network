@@ -5,12 +5,151 @@
   overflow: hidden;
 }
 
+/* ─── Sidebar ─────────────────────────────────────────────────────────────── */
+
+.app-sidebar {
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-glass);
+  border-radius: 0;
+  flex-shrink: 0;
+}
+
+/* ─── Tab Navigation ──────────────────────────────────────────────────────── */
+
+.tab-nav {
+  display: flex;
+  padding: 6px;
+  gap: 2px;
+  border-bottom: 1px solid var(--border-glass);
+}
+
+.tab-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  font-family: var(--font-body);
+  transition: all var(--duration-fast) var(--ease-in-out);
+  position: relative;
+}
+
+.tab-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-glass-hover);
+}
+
+.tab-btn.active {
+  color: var(--accent-primary);
+  background: rgba(0, 240, 255, 0.06);
+}
+
+.tab-btn.active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 20%;
+  right: 20%;
+  height: 2px;
+  background: var(--accent-primary);
+  border-radius: 1px;
+}
+
+.tab-label {
+  font-weight: 500;
+}
+
+.tab-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  background: var(--accent-danger);
+  color: #fff;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ─── Sidebar Content ─────────────────────────────────────────────────────── */
+
+.sidebar-content {
+  flex: 1;
+  overflow-y: auto;
+}
+
+/* Sidebar subcomponent: remove its own panel styling since parent has it */
+.sidebar-content .sidebar {
+  background: none;
+  border: none;
+  backdrop-filter: none;
+  width: 100%;
+}
+
+/* ─── Profile Footer ──────────────────────────────────────────────────────── */
+
+.sidebar-footer {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-glass);
+}
+
+.profile-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.profile-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #000;
+  flex-shrink: 0;
+}
+
+.profile-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.profile-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-ip {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* ─── Main Content ────────────────────────────────────────────────────────── */
+
 .main-content {
   flex: 1;
   display: flex;
   flex-direction: column;
   position: relative;
-  /* Make sure main content is above background but under glass effects */
   z-index: 1;
 }
 
@@ -20,12 +159,80 @@
   flex-direction: column;
 }
 
-/* Base utility for mono text */
+/* ─── Network Sidebar Info ────────────────────────────────────────────────── */
+
+.network-sidebar-info {
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ai-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+}
+
+.ai-status h4 {
+  font-size: 13px;
+  margin: 0;
+}
+
+.status-online {
+  font-size: 11px;
+  color: var(--accent-success);
+}
+
+.status-offline {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.text-encrypt {
+  color: var(--accent-primary);
+}
+
+.network-stats {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-md);
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  font-family: var(--font-display);
+  color: var(--text-primary);
+}
+
+.stat-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+/* ─── Base utility ────────────────────────────────────────────────────────── */
+
 .text-mono {
   font-family: var(--font-mono);
 }
 
-/* Scrollbar styling for Webkit */
+/* ─── Scrollbar ───────────────────────────────────────────────────────────── */
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -42,4 +249,21 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.2);
+}
+
+/* ─── Responsive ──────────────────────────────────────────────────────────── */
+
+@media (max-width: 768px) {
+  .app-sidebar {
+    width: 60px;
+  }
+  .tab-label, .profile-details, .group-meta, .group-arrow {
+    display: none;
+  }
+  .tab-btn {
+    padding: 12px;
+  }
+  .profile-avatar {
+    margin: 0 auto;
+  }
 }

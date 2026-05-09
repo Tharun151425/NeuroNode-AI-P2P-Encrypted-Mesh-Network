@@ -1,35 +1,46 @@
 import React from 'react';
 import './DeviceCard.css';
 import { Badge } from '../common/Badge';
-import { Laptop, Smartphone, Monitor } from 'lucide-react';
+import { Laptop, Smartphone, Monitor, Wifi } from 'lucide-react';
 
-export const DeviceCard = ({ device, isActive, onClick }) => {
+export const DeviceCard = ({ device, isActive, onClick, isDiscovered }) => {
   const isOnline = device.status === 'online' || device.connected;
-  
-  // Try to guess icon by hostname
+  const displayName = device.displayName || device.name || device.hostname || device.ip;
+
   const getIcon = () => {
     const name = (device.hostname || '').toLowerCase();
-    if (name.includes('phone') || name.includes('mobile') || name.includes('iphone')) return <Smartphone size={18} />;
+    if (name.includes('phone') || name.includes('mobile') || name.includes('iphone') || name.includes('android')) return <Smartphone size={18} />;
     if (name.includes('mac') || name.includes('laptop')) return <Laptop size={18} />;
+    if (isDiscovered) return <Wifi size={18} />;
     return <Monitor size={18} />;
   };
 
   return (
-    <div 
-      className={`device-card glass-interactive ${isActive ? 'active' : ''} ${!isOnline ? 'offline' : ''}`}
+    <div
+      className={`device-card glass-interactive ${isActive ? 'active' : ''} ${!isOnline ? 'offline' : ''} ${isDiscovered ? 'discovered' : ''}`}
       onClick={onClick}
     >
       <div className="device-card-icon">
-        {getIcon()}
-        {isOnline && <span className="status-dot"></span>}
+        {device.avatarColor && !isDiscovered ? (
+          <div className="device-avatar" style={{ background: device.avatarColor }}>
+            {displayName.charAt(0).toUpperCase()}
+          </div>
+        ) : (
+          <>
+            {getIcon()}
+            {isOnline && <span className="status-dot"></span>}
+          </>
+        )}
       </div>
       <div className="device-card-info">
         <h4 className="device-name text-primary truncate">
-          {device.isSelf ? 'My Device (You)' : (device.name || device.hostname || 'Unknown Device')}
+          {device.isSelf ? `${displayName} (You)` : displayName}
         </h4>
         <div className="device-meta">
           <span className="device-ip text-mono">{device.ip}</span>
           {device.encrypted && isActive && <Badge variant="encrypt" icon={<span style={{fontSize: 10}}>🔒</span>}>AES-GCM</Badge>}
+          {device.isQuarantined && <Badge variant="danger">⚠ Quarantined</Badge>}
+          {isDiscovered && <span className="discovered-tag">LAN Device</span>}
         </div>
       </div>
     </div>
