@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { DeviceInfo } from './components/Header/DeviceInfo';
 import { ChatWindow } from './components/Chat/ChatWindow';
@@ -6,6 +6,7 @@ import { ChatInput } from './components/Chat/ChatInput';
 import { NetworkGraph } from './components/NetworkGraph/NetworkGraph';
 import { GroupList } from './components/Groups/GroupList';
 import { GroupChat } from './components/Groups/GroupChat';
+import { AdminDashboard } from './components/Admin/AdminDashboard';
 import { Onboarding } from './components/Onboarding/Onboarding';
 import { useDevices } from './hooks/useDevices';
 import { useChat } from './hooks/useChat';
@@ -13,95 +14,146 @@ import { useTransfer } from './hooks/useTransfer';
 import { useSocket } from './hooks/useSocket';
 import { useGroups } from './hooks/useGroups';
 import { useAnomaly } from './hooks/useAnomaly';
-import { getProfile, updateProfile, connectToPeer } from './services/api';
-import { MessageSquare, Users, Network, Shield } from 'lucide-react';
+import { getProfile, login, register } from './services/api';
+import { getClientId } from './services/api';
+import { MessageSquare, Users, Network, Shield, RefreshCw, Settings } from 'lucide-react';
 import './App.css';
 
 function App() {
   const [activeIp, setActiveIp] = useState(null);
   const [activeTab, setActiveTab] = useState('chat');
   const [profile, setProfile] = useState(null);
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  const [isReady, setIsReady] = useState(false);
+  const [authState, setAuthState] = useState('loading'); // 'loading' | 'login' | 'register' | 'ready'
+  const [authError, setAuthError] = useState('');
 
-  useSocket();
+  const { socket, isConnected } = useSocket();
 
-  const { onlineDevices, offlineDevices, discoveredDevices, isLoading: isDevicesLoading, devices } = useDevices();
+  const { onlineDevices, offlineDevices, discoveredDevices, isLoading: isDevicesLoading, devices, refresh: refreshDevices } = useDevices();
   const { messages, isLoading: isChatLoading, sendMessage, sendClipboardData } = useChat(activeIp);
   const { transfers, sendSingleFile, sendBatchFiles } = useTransfer(activeIp);
-  const {
-    groups, activeGroupId, setActiveGroupId, activeGroup,
-    groupMessages, pendingInvites,
-    createGroup, sendGroupMessage, deleteGroupMessage,
-    respondToInvite, inviteToGroup, leaveGroup
-  } = useGroups();
+
+  let groupHook = {};
+  try {
+    groupHook = useGroups();
+  } catch {
+    groupHook = { groups: [], activeGroupId: null, setActiveGroupId: () => {}, activeGroup: null, groupMessages: [], pendingInvites: [], createGroup: () => {}, sendGroupMessage: () => {}, deleteGroupMessage: () => {}, respondToInvite: () => {}, inviteToGroup: () => {}, leaveGroup: () => {} };
+  }
+  const { groups, activeGroupId, setActiveGroupId, activeGroup, groupMessages, pendingInvites, createGroup, sendGroupMessage, deleteGroupMessage, respondToInvite, inviteToGroup, leaveGroup } = groupHook;
+
   const { quarantineAlerts, mlOnline } = useAnomaly();
 
   const activeDevice = devices.find(d => d.ip === activeIp);
 
-  // Check if user has set up their identity
+  // Auto-refresh devices every 30 seconds
+  useEffect(() => {
+    const interval = setInterval(() => {
+      refreshDevices();
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [refreshDevices]);
+
+  // Check auth state on mount
   useEffect(() => {
     const savedName = localStorage.getItem('neuronode_name');
-    const savedColor = localStorage.getItem('neuronode_color');
+    const savedPass = localStorage.getItem('neuronode_authed');
 
-    getProfile()
-      .then(p => {
-        setProfile(p);
-        if (savedName && savedColor) {
-          // Re-apply saved profile on reload
-          updateProfile(savedName, savedColor).catch(() => {});
-          setProfile(prev => ({ ...prev, displayName: savedName, avatarColor: savedColor }));
-          setIsReady(true);
-        } else if (p.displayName && p.displayName !== p.hostname) {
-          // Server already has a name set
-          localStorage.setItem('neuronode_name', p.displayName);
-          localStorage.setItem('neuronode_color', p.avatarColor || '#00F0FF');
-          setIsReady(true);
-        } else {
-          // First time — show onboarding
-          setShowOnboarding(true);
-          setIsReady(true);
-        }
-      })
-      .catch(() => {
-        setShowOnboarding(true);
-        setIsReady(true);
-      });
+    if (savedName && savedPass) {
+      // Try to login automatically
+      getProfile()
+        .then(p => {
+          if (p && p.displayName) {
+            setProfile(p);
+            setAuthState('ready');
+          } else {
+            setAuthState('login');
+          }
+        })
+        .catch(() => setAuthState('login'));
+    } else {
+      setAuthState('register');
+    }
   }, []);
 
-  const handleOnboardingComplete = (data) => {
-    setProfile(prev => ({ ...prev, ...data }));
-    setShowOnboarding(false);
-  };
+  const handleRegister = async (name, color, password) => {
+    setAuthError('');
+    try {
+      const result = await register(name, color, password);
+      localStorage.setItem('neuronode_name', name);
+      localStorage.setItem('neuronode_color', color);
+      localStorage.setItem('neuronode_authed', 'true');
+      setProfile(result.device);
+      setAuthState('ready');
 
-  const handleSelectDevice = async (ip) => {
-    setActiveIp(ip);
-    // Auto-connect via TCP if not already connected
-    const dev = devices.find(d => d.ip === ip);
-    if (dev && !dev.connected && !dev.isSelf) {
-      try {
-        await connectToPeer(ip);
-      } catch (err) {
-        console.warn('Auto-connect failed:', err.message);
+      // Re-register with socket
+      if (socket && socket.connected) {
+        socket.emit('register', { clientId: getClientId(), displayName: name, avatarColor: color });
+      }
+    } catch (err) {
+      const msg = err.response?.data?.error || err.message;
+      if (msg.includes('already registered')) {
+        setAuthState('login');
+        setAuthError('Account exists. Please login.');
+      } else {
+        setAuthError(msg);
       }
     }
   };
 
+  const handleLogin = async (password) => {
+    setAuthError('');
+    try {
+      const result = await login(password);
+      localStorage.setItem('neuronode_name', result.device.displayName);
+      localStorage.setItem('neuronode_color', result.device.avatarColor);
+      localStorage.setItem('neuronode_authed', 'true');
+      setProfile(result.device);
+      setAuthState('ready');
+
+      if (socket && socket.connected) {
+        socket.emit('register', { clientId: getClientId(), displayName: result.device.displayName, avatarColor: result.device.avatarColor });
+      }
+    } catch (err) {
+      setAuthError(err.response?.data?.error || err.message);
+    }
+  };
+
+  const handleSelectDevice = (ip) => {
+    setActiveIp(ip);
+  };
+
+  const handleRefresh = () => {
+    refreshDevices();
+  };
+
   const tabs = [
     { id: 'chat', label: 'Chat', icon: <MessageSquare size={16} /> },
-    { id: 'groups', label: 'Rooms', icon: <Users size={16} />, badge: pendingInvites.length || null },
+    { id: 'groups', label: 'Rooms', icon: <Users size={16} />, badge: pendingInvites?.length || null },
     { id: 'network', label: 'Network', icon: <Network size={16} /> },
+    { id: 'admin', label: 'Admin', icon: <Settings size={16} /> },
   ];
 
-  if (!isReady) return null;
+  // ─── AUTH SCREENS ───────────────────────────────────────────────────────
+  if (authState === 'loading') {
+    return <div className="app-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Loading...</div>
+    </div>;
+  }
+
+  if (authState === 'register' || authState === 'login') {
+    return <Onboarding
+      mode={authState}
+      error={authError}
+      onRegister={handleRegister}
+      onLogin={handleLogin}
+      onSwitchMode={() => {
+        setAuthState(authState === 'register' ? 'login' : 'register');
+        setAuthError('');
+      }}
+    />;
+  }
 
   return (
     <div className="app-container">
-      {/* Onboarding */}
-      {showOnboarding && (
-        <Onboarding ip={profile?.ip} onComplete={handleOnboardingComplete} />
-      )}
-
       {/* Sidebar */}
       <div className="app-sidebar glass-panel">
         <div className="tab-nav">
@@ -121,22 +173,36 @@ function App() {
 
         <div className="sidebar-content scrollbar-hide">
           {activeTab === 'chat' && (
-            <Sidebar
-              onlineDevices={onlineDevices}
-              offlineDevices={offlineDevices}
-              discoveredDevices={discoveredDevices}
-              activeIp={activeIp}
-              onSelectDevice={handleSelectDevice}
-              isLoading={isDevicesLoading}
-            />
+            <>
+              <div style={{ padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  {isConnected ? '● Connected' : '○ Offline'}
+                </span>
+                <button
+                  onClick={handleRefresh}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '4px' }}
+                  title="Refresh devices"
+                >
+                  <RefreshCw size={14} />
+                </button>
+              </div>
+              <Sidebar
+                onlineDevices={onlineDevices}
+                offlineDevices={offlineDevices}
+                discoveredDevices={discoveredDevices}
+                activeIp={activeIp}
+                onSelectDevice={handleSelectDevice}
+                isLoading={isDevicesLoading}
+              />
+            </>
           )}
           {activeTab === 'groups' && (
             <GroupList
-              groups={groups}
+              groups={groups || []}
               activeGroupId={activeGroupId}
               onSelectGroup={setActiveGroupId}
               onCreateGroup={createGroup}
-              pendingInvites={pendingInvites}
+              pendingInvites={pendingInvites || []}
               onRespondInvite={respondToInvite}
             />
           )}
@@ -172,10 +238,10 @@ function App() {
         <div className="sidebar-footer">
           <div className="profile-info">
             <div className="profile-avatar" style={{ background: profile?.avatarColor || '#00F0FF' }}>
-              {(profile?.displayName || profile?.hostname || '?').charAt(0).toUpperCase()}
+              {(profile?.displayName || '?').charAt(0).toUpperCase()}
             </div>
             <div className="profile-details">
-              <span className="profile-name">{profile?.displayName || profile?.hostname || 'Loading...'}</span>
+              <span className="profile-name">{profile?.displayName || 'Loading...'}</span>
               <span className="profile-ip text-mono">{profile?.ip || ''}</span>
             </div>
           </div>
@@ -214,7 +280,7 @@ function App() {
         {activeTab === 'groups' && (
           <GroupChat
             group={activeGroup}
-            messages={groupMessages}
+            messages={groupMessages || []}
             onSendMessage={sendGroupMessage}
             onDeleteMessage={deleteGroupMessage}
             onInvite={inviteToGroup}
@@ -225,6 +291,10 @@ function App() {
 
         {activeTab === 'network' && (
           <NetworkGraph />
+        )}
+
+        {activeTab === 'admin' && (
+          <AdminDashboard />
         )}
       </main>
     </div>

@@ -81,3 +81,125 @@
   cursor: not-allowed;
   box-shadow: none;
 }
+
+/* Pending files preview */
+.pending-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-glass);
+  align-items: center;
+}
+
+.pending-file-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border-glass);
+  border-radius: 6px;
+  font-size: 0.8rem;
+}
+
+.pending-file-name {
+  color: var(--text-primary);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-file-size {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.pending-file-remove {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+}
+
+.pending-file-remove:hover {
+  color: #ef4444;
+}
+
+.btn-send-files {
+  padding: 4px 12px;
+  background: rgba(0,240,255,0.15);
+  border: 1px solid rgba(0,240,255,0.3);
+  color: var(--accent-primary, #00F0FF);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.btn-send-files:hover {
+  background: rgba(0,240,255,0.25);
+}
+
+/* Options bar (spoiler/expiry indicators) */
+.input-options-bar {
+  display: flex;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border-glass);
+}
+
+.option-tag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--accent-primary, #00F0FF);
+  padding: 2px 8px;
+  background: rgba(0,240,255,0.08);
+  border-radius: 4px;
+}
+
+/* Expiry dropdown */
+.expiry-dropdown {
+  position: absolute;
+  bottom: 60px;
+  left: 120px;
+  background: var(--bg-glass-strong, rgba(15,15,25,0.95));
+  border: 1px solid var(--border-glass);
+  border-radius: 8px;
+  padding: 4px;
+  z-index: 100;
+  min-width: 140px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+}
+
+.expiry-option {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  cursor: pointer;
+  text-align: left;
+  border-radius: 4px;
+}
+
+.expiry-option:hover {
+  background: rgba(255,255,255,0.08);
+}
+
+.expiry-option.active {
+  color: var(--accent-primary, #00F0FF);
+  background: rgba(0,240,255,0.1);
+}
+
+.chat-input-container {
+  position: relative;
+}

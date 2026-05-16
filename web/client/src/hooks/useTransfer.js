@@ -12,7 +12,7 @@ export const useTransfer = (activeIp) => {
     const loadTransfers = async () => {
       try {
         const active = await getActiveTransfers();
-        if (isMounted) {
+        if (isMounted && Array.isArray(active)) {
           const transfersMap = {};
           active.forEach(t => {
             transfersMap[t.id] = t;

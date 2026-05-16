@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { updateProfile } from '../../services/api';
-import { Shield, Zap, Users, ChevronRight } from 'lucide-react';
+import { Shield, Zap, Users, ChevronRight, LogIn } from 'lucide-react';
 import './Onboarding.css';
 
 const AVATAR_COLORS = [
@@ -8,24 +7,29 @@ const AVATAR_COLORS = [
   '#ec4899', '#8b5cf6', '#06b6d4', '#10b981', '#f97316'
 ];
 
-export const Onboarding = ({ ip, onComplete }) => {
+export const Onboarding = ({ mode, error, onRegister, onLogin, onSwitchMode }) => {
   const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
   const [color, setColor] = useState(AVATAR_COLORS[0]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = async (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
-    if (!name.trim() || isSubmitting) return;
-
+    if (!name.trim() || !password.trim() || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await updateProfile(name.trim(), color);
-      // Save to localStorage so we don't ask again
-      localStorage.setItem('neuronode_name', name.trim());
-      localStorage.setItem('neuronode_color', color);
-      onComplete({ displayName: name.trim(), avatarColor: color });
-    } catch (err) {
-      console.error('Profile setup failed:', err);
+      await onRegister(name.trim(), color, password);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    if (!password.trim() || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await onLogin(password);
     } finally {
       setIsSubmitting(false);
     }
@@ -55,55 +59,91 @@ export const Onboarding = ({ ip, onComplete }) => {
           </div>
         </div>
 
-        {/* Identity Form */}
-        <form className="onboarding-form" onSubmit={handleSubmit}>
-          <label className="form-label">Choose your display name</label>
-          <input
-            type="text"
-            className="input-glass onboarding-input"
-            placeholder="Enter your name..."
-            value={name}
-            onChange={e => setName(e.target.value)}
-            maxLength={20}
-            autoFocus
-          />
-
-          <label className="form-label">Pick your color</label>
-          <div className="color-picker">
-            {AVATAR_COLORS.map(c => (
-              <button
-                key={c}
-                type="button"
-                className={`color-swatch ${color === c ? 'active' : ''}`}
-                style={{ background: c }}
-                onClick={() => setColor(c)}
-              />
-            ))}
+        {error && (
+          <div style={{ color: '#ef4444', fontSize: '13px', textAlign: 'center', padding: '8px', background: 'rgba(239,68,68,0.1)', borderRadius: '8px', marginBottom: '12px' }}>
+            {error}
           </div>
+        )}
 
-          {/* Preview */}
-          <div className="preview-row">
-            <div className="preview-avatar" style={{ background: color }}>
-              {name ? name.charAt(0).toUpperCase() : '?'}
-            </div>
-            <div className="preview-info">
-              <span className="preview-name">{name || 'Your Name'}</span>
-              <span className="preview-ip">{ip || 'detecting...'}</span>
-            </div>
-          </div>
+        {mode === 'register' ? (
+          <form className="onboarding-form" onSubmit={handleRegister}>
+            <label className="form-label">Choose your display name</label>
+            <input
+              type="text"
+              className="input-glass onboarding-input"
+              placeholder="Enter your name..."
+              value={name}
+              onChange={e => setName(e.target.value)}
+              maxLength={20}
+              autoFocus
+            />
 
-          <button
-            type="submit"
-            className="btn-start"
-            disabled={!name.trim() || isSubmitting}
-          >
-            {isSubmitting ? 'Setting up...' : 'Enter Network'}
-            <ChevronRight size={16} />
-          </button>
-        </form>
+            <label className="form-label">Set a password</label>
+            <input
+              type="password"
+              className="input-glass onboarding-input"
+              placeholder="Password..."
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+            />
+
+            <label className="form-label">Pick your color</label>
+            <div className="color-picker">
+              {AVATAR_COLORS.map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`color-swatch ${color === c ? 'active' : ''}`}
+                  style={{ background: c }}
+                  onClick={() => setColor(c)}
+                />
+              ))}
+            </div>
+
+            {/* Preview */}
+            <div className="preview-row">
+              <div className="preview-avatar" style={{ background: color }}>
+                {name ? name.charAt(0).toUpperCase() : '?'}
+              </div>
+              <div className="preview-info">
+                <span className="preview-name">{name || 'Your Name'}</span>
+              </div>
+            </div>
+
+            <button type="submit" className="btn-start" disabled={!name.trim() || !password.trim() || isSubmitting}>
+              {isSubmitting ? 'Creating...' : 'Create Account'}
+              <ChevronRight size={16} />
+            </button>
+
+            <button type="button" className="btn-switch" onClick={onSwitchMode}>
+              <LogIn size={14} /> Already have an account? Login
+            </button>
+          </form>
+        ) : (
+          <form className="onboarding-form" onSubmit={handleLogin}>
+            <label className="form-label">Enter your password</label>
+            <input
+              type="password"
+              className="input-glass onboarding-input"
+              placeholder="Password..."
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              autoFocus
+            />
+
+            <button type="submit" className="btn-start" disabled={!password.trim() || isSubmitting}>
+              {isSubmitting ? 'Logging in...' : 'Login'}
+              <LogIn size={16} />
+            </button>
+
+            <button type="button" className="btn-switch" onClick={onSwitchMode}>
+              New user? Register
+            </button>
+          </form>
+        )}
 
         <p className="onboarding-note">
-          Your IP is auto-detected. Others on the same WiFi will see your name.
+          Your identity is tied to this browser. Same password lets you login from phone or another device.
         </p>
       </div>
     </div>

@@ -22,3 +22,39 @@ web/server/uploads/
 .DS_Store
 Thumbs.db
 p.txt
+
+# Python
+__pycache__/
+*.pyc
+
+# ML models
+*.pt
+trained_models/
+
+# Logs & datasets
+*.jsonl
+*.csv
+*.pkl
+
+# Database
+*.db
+*.sqlite
+
+# Node
+node_modules/
+
+# Environment
+.env
+
+# Vite
+dist/   
+ml/data/
+web/ml/data/
+
+ml/trained_models/
+
+*.db
+*.pt
+*.jsonl
+*.pyc
+__pycache__/

@@ -12,7 +12,7 @@ export const useDevices = () => {
   const fetchDevices = useCallback(async () => {
     try {
       const data = await getDevices();
-      
+
       if (data && typeof data === 'object') {
         const allPeers = [
           ...(data.online || []).map(d => ({ ...d, status: 'online' })),
@@ -44,33 +44,20 @@ export const useDevices = () => {
   useEffect(() => {
     if (!socket) return;
 
-    const handleConnectionStatus = (data) => {
-      setDevices(prev => prev.map(device => {
-        if (device.ip === data.ip) {
-          return { ...device, connected: data.connected };
-        }
-        return device;
-      }));
-      // Refresh on connection changes to get accurate list
+    const handleDeviceOnline = (data) => {
+      // A new web client came online — refresh the list
       fetchDevices();
     };
 
-    const handleEncryptionReady = (data) => {
+    const handleDeviceOffline = (data) => {
       setDevices(prev => prev.map(device => {
         if (device.ip === data.ip) {
-          return { ...device, encrypted: true, connected: true };
+          return { ...device, connected: false, status: 'offline', lastSeen: new Date().toISOString() };
         }
         return device;
       }));
-    };
-
-    const handlePeerDisconnected = (data) => {
-      setDevices(prev => prev.map(device => {
-        if (device.ip === data.ip) {
-          return { ...device, connected: false, encrypted: false, status: 'offline', lastSeen: new Date().toISOString() };
-        }
-        return device;
-      }));
+      // Also refresh to get accurate list
+      fetchDevices();
     };
 
     const handleProfileUpdated = (data) => {
@@ -82,16 +69,19 @@ export const useDevices = () => {
       }));
     };
 
-    socket.on('connection:status', handleConnectionStatus);
-    socket.on('encryption:ready', handleEncryptionReady);
-    socket.on('peer:disconnected', handlePeerDisconnected);
+    // Legacy TCP events (kept for compatibility)
+    const handleConnectionStatus = () => fetchDevices();
+
+    socket.on('device:online', handleDeviceOnline);
+    socket.on('device:offline', handleDeviceOffline);
     socket.on('device:profile_updated', handleProfileUpdated);
+    socket.on('connection:status', handleConnectionStatus);
 
     return () => {
-      socket.off('connection:status', handleConnectionStatus);
-      socket.off('encryption:ready', handleEncryptionReady);
-      socket.off('peer:disconnected', handlePeerDisconnected);
+      socket.off('device:online', handleDeviceOnline);
+      socket.off('device:offline', handleDeviceOffline);
       socket.off('device:profile_updated', handleProfileUpdated);
+      socket.off('connection:status', handleConnectionStatus);
     };
   }, [socket, fetchDevices]);
 

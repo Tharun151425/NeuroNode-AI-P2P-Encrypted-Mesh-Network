@@ -31,7 +31,7 @@ from model import SpatioTemporalGNN, count_parameters
 
 def load_dataset(dataset_path: str):
     """Load and split dataset."""
-    print(f"📂 Loading dataset from {dataset_path}...")
+    print(f"[LOAD] Loading dataset from {dataset_path}...")
     data = torch.load(dataset_path, weights_only=False)
     
     sequences = data['sequences']
@@ -139,7 +139,7 @@ def train(args):
     use_amp = device.type == 'cuda'  # Mixed precision for GPU speedup
     scaler = torch.amp.GradScaler('cuda') if use_amp else None
     
-    print(f"\n🖥️  Device: {device}")
+    print(f"\n[DEVICE] Device: {device}")
     if device.type == 'cuda':
         print(f"   GPU: {torch.cuda.get_device_name(0)}")
         print(f"   VRAM: {torch.cuda.get_device_properties(0).total_mem / 1e9:.1f} GB")
@@ -155,7 +155,7 @@ def train(args):
     sequences, norm_stats, metadata = load_dataset(dataset_path)
     
     if len(sequences) < 5:
-        print("❌ Not enough training data. Run simulators first.")
+        print("[ERROR] Not enough training data. Run simulators first.")
         return
     
     train_seqs, val_seqs = train_val_split(sequences, val_ratio=args.val_ratio)
@@ -170,15 +170,12 @@ def train(args):
         dropout=args.dropout
     ).to(device)
     
-    # torch.compile for graph optimization (PyTorch 2.0+)
-    try:
-        model = torch.compile(model, mode='reduce-overhead')
-        print(f"   torch.compile: Enabled (reduce-overhead mode)")
-    except Exception:
-        print(f"   torch.compile: Skipped (not supported)")
+    # torch.compile is skipped — requires C++ compiler (cl.exe) on Windows
+    # Performance is still good without it for this dataset size
+    print(f"   torch.compile: Skipped (Windows / no cl.exe)")
     
     total_params, trainable_params = count_parameters(model)
-    print(f"\n🧠 Model: {trainable_params:,} trainable parameters")
+    print(f"\n[MODEL] Model: {trainable_params:,} trainable parameters")
     
     # Loss with class weighting
     pos_weight = compute_class_weight(train_seqs)
@@ -298,13 +295,13 @@ def train(args):
                 'history': history
             }, model_path)
             
-            print(f"  ✅ New best model saved (F1: {best_val_f1:.4f})")
+            print(f"  [BEST] New best model saved (F1: {best_val_f1:.4f})")
         else:
             patience_counter += 1
         
         # Early stopping
         if patience_counter >= args.patience:
-            print(f"\n⏹️  Early stopping at epoch {epoch} (no improvement for {args.patience} epochs)")
+            print(f"\n[STOP] Early stopping at epoch {epoch} (no improvement for {args.patience} epochs)")
             break
     
     elapsed = time.time() - start_time
@@ -323,7 +320,7 @@ def train(args):
     print(f"  History saved to: {history_path}")
     
     # Final evaluation
-    print(f"\n📊 Final Evaluation on Validation Set:")
+    print(f"\n[EVAL] Final Evaluation on Validation Set:")
     final_metrics = evaluate(model, val_seqs, device)
     for k, v in final_metrics.items():
         if k != 'confusion_matrix':

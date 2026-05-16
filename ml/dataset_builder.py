@@ -46,12 +46,12 @@ def build_dataset(input_path: str, label_path: str = None,
         norm_stats: Normalization parameters
         metadata: Dataset statistics
     """
-    print(f"📂 Loading events from {input_path}...")
+    print(f"[LOAD] Loading events from {input_path}...")
     events = parse_jsonl(input_path)
     print(f"   Loaded {len(events)} events")
     
     if len(events) < 10:
-        print("❌ Not enough events to build dataset (need at least 10)")
+        print("[ERROR] Not enough events to build dataset (need at least 10)")
         return [], {}, {}
     
     # Load labels
@@ -69,7 +69,7 @@ def build_dataset(input_path: str, label_path: str = None,
         print(f"   Total malicious IPs: {malicious_ips}")
     
     # Create temporal graph snapshots
-    print(f"\n📊 Creating graph snapshots (window={window_seconds}s, stride={stride_seconds}s)...")
+    print(f"\n[GRAPH] Creating graph snapshots (window={window_seconds}s, stride={stride_seconds}s)...")
     snapshots = create_temporal_snapshots(
         events, 
         window_seconds=window_seconds,
@@ -79,15 +79,15 @@ def build_dataset(input_path: str, label_path: str = None,
     print(f"   Created {len(snapshots)} graph snapshots")
     
     if len(snapshots) < sequence_length:
-        print(f"❌ Not enough snapshots for sequences (need {sequence_length}, got {len(snapshots)})")
+        print(f"[ERROR] Not enough snapshots for sequences (need {sequence_length}, got {len(snapshots)})")
         return [], {}, {}
     
     # Normalize features
-    print("📐 Normalizing features...")
+    print("[NORM] Normalizing features...")
     snapshots, norm_stats = normalize_features(snapshots)
     
     # Create temporal sequences
-    print(f"🔗 Creating temporal sequences (length={sequence_length})...")
+    print(f"[SEQ] Creating temporal sequences (length={sequence_length})...")
     sequences = create_temporal_sequences(snapshots, sequence_length)
     print(f"   Created {len(sequences)} sequences")
     
@@ -109,7 +109,7 @@ def build_dataset(input_path: str, label_path: str = None,
         'created_at': datetime.now().isoformat()
     }
     
-    print(f"\n📈 Dataset Statistics:")
+    print(f"\n[STATS] Dataset Statistics:")
     print(f"   Events:           {metadata['total_events']}")
     print(f"   Snapshots:        {metadata['total_snapshots']}")
     print(f"   Sequences:        {metadata['total_sequences']}")
@@ -130,7 +130,7 @@ def save_dataset(sequences, norm_stats, metadata, output_path):
         'metadata': metadata
     }, output_path)
     
-    print(f"\n💾 Dataset saved to {output_path}")
+    print(f"\n[SAVE] Dataset saved to {output_path}")
     file_size = os.path.getsize(output_path) / (1024 * 1024)
     print(f"   File size: {file_size:.2f} MB")
 
@@ -160,5 +160,5 @@ if __name__ == '__main__':
     if sequences:
         save_dataset(sequences, norm_stats, metadata, output_path)
     else:
-        print("\n⚠️  No sequences generated. Run the traffic simulator first:")
+        print("\n[WARN] No sequences generated. Run the traffic simulator first:")
         print("    python simulators/generate_training_data.py")

@@ -197,3 +197,30 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+.btn-switch {
+  width: 100%;
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+  background: transparent;
+  border: 1px solid var(--border-glass);
+  color: var(--text-muted);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-family: var(--font-body);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-switch:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+}
+
+.text-accent {
+  color: var(--accent-primary, #00F0FF) !important;
+}

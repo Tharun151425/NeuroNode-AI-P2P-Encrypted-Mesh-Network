@@ -15,7 +15,8 @@ model Device {
   mac           String?
   hostname      String?
   displayName   String?        // User-chosen display name
-  avatarColor   String?        // Hex color for avatar circle (no image storage needed)
+  avatarColor   String?        // Hex color for avatar circle
+  password      String?        // Hashed password for login
   isSelf        Boolean        @default(false)
   isQuarantined Boolean        @default(false)
   quarantineReason String?
@@ -47,6 +48,10 @@ model Message {
   type           String    // "chat" | "clipboard" | "system"
   text           String
   deleted        Boolean   @default(false)
+  edited         Boolean   @default(false)
+  editedAt       DateTime?
+  isSpoiler      Boolean   @default(false)
+  expiresAt      DateTime?
   timestamp      DateTime  @default(now())
 }
 
@@ -63,6 +68,7 @@ model FileTransfer {
   size           Int
   status         String    // "pending" | "transferring" | "complete" | "failed" | "corrupt"
   filePath       String?
+  expiresAt      DateTime?
   timestamp      DateTime  @default(now())
 }
 
@@ -102,6 +108,9 @@ model GroupMessage {
   type         String   // "chat" | "file" | "system"
   text         String
   deleted      Boolean  @default(false)
+  edited       Boolean  @default(false)
+  editedAt     DateTime?
+  isSpoiler    Boolean  @default(false)
   timestamp    DateTime @default(now())
 }
 

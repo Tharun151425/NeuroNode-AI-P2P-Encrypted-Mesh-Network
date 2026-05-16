@@ -143,3 +143,133 @@
 .btn-download:hover {
   background: rgba(255, 255, 255, 0.2);
 }
+
+/* Sender name */
+.message-sender-name {
+  font-size: 0.75rem;
+  color: var(--accent-primary, #00F0FF);
+  margin-bottom: 2px;
+  font-weight: 600;
+}
+
+/* Message meta */
+.message-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.message-edited {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.message-expiry {
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+}
+
+/* Spoiler */
+.spoiler-blur {
+  filter: blur(5px);
+  cursor: pointer;
+  user-select: none;
+  transition: filter 0.2s;
+}
+
+.spoiler-blur:hover {
+  filter: blur(3px);
+}
+
+.spoiler-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+/* Edit mode */
+.message-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edit-textarea {
+  background: rgba(0,0,0,0.3);
+  border: 1px solid var(--border-glass);
+  border-radius: 4px;
+  color: var(--text-primary);
+  padding: 6px 8px;
+  font-size: 0.9rem;
+  font-family: inherit;
+  resize: none;
+  min-height: 40px;
+}
+
+.edit-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-edit-save, .btn-edit-cancel {
+  padding: 3px 10px;
+  border-radius: 4px;
+  border: none;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.btn-edit-save {
+  background: rgba(0,240,255,0.2);
+  color: #00F0FF;
+}
+
+.btn-edit-cancel {
+  background: rgba(255,255,255,0.1);
+  color: var(--text-muted);
+}
+
+/* Message actions (edit/delete) */
+.message-wrapper {
+  position: relative;
+}
+
+.message-actions {
+  display: flex;
+  gap: 2px;
+  position: absolute;
+  top: -8px;
+  right: 8px;
+  background: var(--bg-glass-strong, rgba(20,20,30,0.9));
+  border: 1px solid var(--border-glass);
+  border-radius: 6px;
+  padding: 2px 4px;
+  z-index: 10;
+}
+
+.message-wrapper.theirs .message-actions {
+  left: 8px;
+  right: auto;
+}
+
+.message-actions button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  padding: 4px;
+  cursor: pointer;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.message-actions button:hover {
+  background: rgba(255,255,255,0.1);
+  color: var(--text-primary);
+}
