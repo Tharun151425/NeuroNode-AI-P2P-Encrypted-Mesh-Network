@@ -8,17 +8,17 @@ const AVATAR_COLORS = [
 ];
 
 export const Onboarding = ({ mode, error, onRegister, onLogin, onSwitchMode }) => {
-  const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [color, setColor] = useState(AVATAR_COLORS[0]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleRegister = async (e) => {
     e.preventDefault();
-    if (!name.trim() || !password.trim() || isSubmitting) return;
+    if (!username.trim() || !password.trim() || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await onRegister(name.trim(), color, password);
+      await onRegister(username.trim(), color, password);
     } finally {
       setIsSubmitting(false);
     }
@@ -26,10 +26,10 @@ export const Onboarding = ({ mode, error, onRegister, onLogin, onSwitchMode }) =
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    if (!password.trim() || isSubmitting) return;
+    if (!username.trim() || !password.trim() || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await onLogin(password);
+      await onLogin(username.trim(), password);
     } finally {
       setIsSubmitting(false);
     }
@@ -67,13 +67,13 @@ export const Onboarding = ({ mode, error, onRegister, onLogin, onSwitchMode }) =
 
         {mode === 'register' ? (
           <form className="onboarding-form" onSubmit={handleRegister}>
-            <label className="form-label">Choose your display name</label>
+            <label className="form-label">Choose a username</label>
             <input
               type="text"
               className="input-glass onboarding-input"
-              placeholder="Enter your name..."
-              value={name}
-              onChange={e => setName(e.target.value)}
+              placeholder="Username (e.g. tharun)"
+              value={username}
+              onChange={e => setUsername(e.target.value)}
               maxLength={20}
               autoFocus
             />
@@ -103,47 +103,57 @@ export const Onboarding = ({ mode, error, onRegister, onLogin, onSwitchMode }) =
             {/* Preview */}
             <div className="preview-row">
               <div className="preview-avatar" style={{ background: color }}>
-                {name ? name.charAt(0).toUpperCase() : '?'}
+                {username ? username.charAt(0).toUpperCase() : '?'}
               </div>
               <div className="preview-info">
-                <span className="preview-name">{name || 'Your Name'}</span>
+                <span className="preview-name">{username || 'Your Name'}</span>
               </div>
             </div>
 
-            <button type="submit" className="btn-start" disabled={!name.trim() || !password.trim() || isSubmitting}>
+            <button type="submit" className="btn-start" disabled={!username.trim() || !password.trim() || isSubmitting}>
               {isSubmitting ? 'Creating...' : 'Create Account'}
               <ChevronRight size={16} />
             </button>
 
             <button type="button" className="btn-switch" onClick={onSwitchMode}>
-              <LogIn size={14} /> Already have an account? Login
+              <LogIn size={14} /> Already have an account? <span className="text-accent">Login</span>
             </button>
           </form>
         ) : (
           <form className="onboarding-form" onSubmit={handleLogin}>
-            <label className="form-label">Enter your password</label>
+            <label className="form-label">Username</label>
             <input
-              type="password"
+              type="text"
               className="input-glass onboarding-input"
-              placeholder="Password..."
-              value={password}
-              onChange={e => setPassword(e.target.value)}
+              placeholder="Your username..."
+              value={username}
+              onChange={e => setUsername(e.target.value)}
+              maxLength={20}
               autoFocus
             />
 
-            <button type="submit" className="btn-start" disabled={!password.trim() || isSubmitting}>
+            <label className="form-label">Password</label>
+            <input
+              type="password"
+              className="input-glass onboarding-input"
+              placeholder="Your password..."
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+            />
+
+            <button type="submit" className="btn-start" disabled={!username.trim() || !password.trim() || isSubmitting}>
               {isSubmitting ? 'Logging in...' : 'Login'}
               <LogIn size={16} />
             </button>
 
             <button type="button" className="btn-switch" onClick={onSwitchMode}>
-              New user? Register
+              New here? <span className="text-accent">Create Account</span>
             </button>
           </form>
         )}
 
         <p className="onboarding-note">
-          Your identity is tied to this browser. Same password lets you login from phone or another device.
+          Same username + password works from any device on this network.
         </p>
       </div>
     </div>

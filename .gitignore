@@ -45,7 +45,7 @@ node_modules/
 
 # Environment
 .env
-
+.env.*
 # Vite
 dist/   
 ml/data/
@@ -58,3 +58,4 @@ ml/trained_models/
 *.jsonl
 *.pyc
 __pycache__/
+*.md

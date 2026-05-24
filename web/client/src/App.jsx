@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import { DeviceInfo } from './components/Header/DeviceInfo';
 import { ChatWindow } from './components/Chat/ChatWindow';
@@ -11,26 +11,30 @@ import { Onboarding } from './components/Onboarding/Onboarding';
 import { useDevices } from './hooks/useDevices';
 import { useChat } from './hooks/useChat';
 import { useTransfer } from './hooks/useTransfer';
-import { useSocket } from './hooks/useSocket';
+import { useSocket, reRegisterSocket } from './hooks/useSocket';
 import { useGroups } from './hooks/useGroups';
 import { useAnomaly } from './hooks/useAnomaly';
-import { getProfile, login, register } from './services/api';
-import { getClientId } from './services/api';
-import { MessageSquare, Users, Network, Shield, RefreshCw, Settings } from 'lucide-react';
+import { getProfile, login, register, checkAdmin, logout } from './services/api';
+import { SettingsModal } from './components/common/SettingsModal';
+import { MessageSquare, Users, Network, Settings, RefreshCw, LogOut, Settings2 } from 'lucide-react';
 import './App.css';
 
 function App() {
   const [activeIp, setActiveIp] = useState(null);
   const [activeTab, setActiveTab] = useState('chat');
   const [profile, setProfile] = useState(null);
-  const [authState, setAuthState] = useState('loading'); // 'loading' | 'login' | 'register' | 'ready'
+  const [authState, setAuthState] = useState('loading');
   const [authError, setAuthError] = useState('');
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [unreadCounts, setUnreadCounts] = useState({});
+  const [showSettings, setShowSettings] = useState(false);
+  const activeIpRef = useRef(activeIp);
 
   const { socket, isConnected } = useSocket();
 
   const { onlineDevices, offlineDevices, discoveredDevices, isLoading: isDevicesLoading, devices, refresh: refreshDevices } = useDevices();
   const { messages, isLoading: isChatLoading, sendMessage, sendClipboardData } = useChat(activeIp);
-  const { transfers, sendSingleFile, sendBatchFiles } = useTransfer(activeIp);
+  const { transfers, sendSingleFile, sendBatchFiles, uploadStatus, clearUploadStatus } = useTransfer(activeIp);
 
   let groupHook = {};
   try {
@@ -52,18 +56,47 @@ function App() {
     return () => clearInterval(interval);
   }, [refreshDevices]);
 
+  // Keep ref in sync for socket handler
+  useEffect(() => {
+    activeIpRef.current = activeIp;
+    // Clear unread for the newly selected chat
+    if (activeIp) {
+      setUnreadCounts(prev => {
+        const next = { ...prev };
+        delete next[activeIp];
+        return next;
+      });
+    }
+  }, [activeIp]);
+
+  // Listen for incoming messages to track unreads
+  useEffect(() => {
+    if (!socket) return;
+    const handleUnreadMessage = (msg) => {
+      // If the message is from someone else and we're not viewing their chat
+      if (!msg.isMine && msg.senderIp && msg.senderIp !== activeIpRef.current) {
+        setUnreadCounts(prev => ({
+          ...prev,
+          [msg.senderIp]: (prev[msg.senderIp] || 0) + 1
+        }));
+      }
+    };
+    socket.on('chat:message', handleUnreadMessage);
+    return () => socket.off('chat:message', handleUnreadMessage);
+  }, [socket]);
+
   // Check auth state on mount
   useEffect(() => {
-    const savedName = localStorage.getItem('neuronode_name');
-    const savedPass = localStorage.getItem('neuronode_authed');
+    const savedUsername = localStorage.getItem('neuronode_username');
+    const savedAuthed = localStorage.getItem('neuronode_authed');
 
-    if (savedName && savedPass) {
-      // Try to login automatically
-      getProfile()
+    if (savedUsername && savedAuthed) {
+      getProfile(savedUsername)
         .then(p => {
           if (p && p.displayName) {
             setProfile(p);
             setAuthState('ready');
+            checkAdmin().then(r => setIsAdmin(r.isAdmin)).catch(() => {});
           } else {
             setAuthState('login');
           }
@@ -74,44 +107,46 @@ function App() {
     }
   }, []);
 
-  const handleRegister = async (name, color, password) => {
+  const handleRegister = async (username, color, password) => {
     setAuthError('');
     try {
-      const result = await register(name, color, password);
-      localStorage.setItem('neuronode_name', name);
+      const result = await register(username, username, color, password);
+      // Save to localStorage
+      localStorage.setItem('neuronode_username', username);
+      localStorage.setItem('neuronode_name', result.device.displayName);
       localStorage.setItem('neuronode_color', color);
+      localStorage.setItem('neuronode_virtualIp', result.device.ip);
       localStorage.setItem('neuronode_authed', 'true');
       setProfile(result.device);
       setAuthState('ready');
 
-      // Re-register with socket
-      if (socket && socket.connected) {
-        socket.emit('register', { clientId: getClientId(), displayName: name, avatarColor: color });
-      }
+      reRegisterSocket();
+      checkAdmin().then(r => setIsAdmin(r.isAdmin)).catch(() => {});
     } catch (err) {
       const msg = err.response?.data?.error || err.message;
-      if (msg.includes('already registered')) {
+      if (msg.includes('already taken')) {
         setAuthState('login');
-        setAuthError('Account exists. Please login.');
+        setAuthError('Username already taken. Please login.');
       } else {
         setAuthError(msg);
       }
     }
   };
 
-  const handleLogin = async (password) => {
+  const handleLogin = async (username, password) => {
     setAuthError('');
     try {
-      const result = await login(password);
+      const result = await login(username, password);
+      localStorage.setItem('neuronode_username', username);
       localStorage.setItem('neuronode_name', result.device.displayName);
       localStorage.setItem('neuronode_color', result.device.avatarColor);
+      localStorage.setItem('neuronode_virtualIp', result.device.ip);
       localStorage.setItem('neuronode_authed', 'true');
       setProfile(result.device);
       setAuthState('ready');
 
-      if (socket && socket.connected) {
-        socket.emit('register', { clientId: getClientId(), displayName: result.device.displayName, avatarColor: result.device.avatarColor });
-      }
+      reRegisterSocket();
+      checkAdmin().then(r => setIsAdmin(r.isAdmin)).catch(() => {});
     } catch (err) {
       setAuthError(err.response?.data?.error || err.message);
     }
@@ -119,6 +154,12 @@ function App() {
 
   const handleSelectDevice = (ip) => {
     setActiveIp(ip);
+    // Clear unreads for this device when selected
+    setUnreadCounts(prev => {
+      const next = { ...prev };
+      delete next[ip];
+      return next;
+    });
   };
 
   const handleRefresh = () => {
@@ -129,7 +170,7 @@ function App() {
     { id: 'chat', label: 'Chat', icon: <MessageSquare size={16} /> },
     { id: 'groups', label: 'Rooms', icon: <Users size={16} />, badge: pendingInvites?.length || null },
     { id: 'network', label: 'Network', icon: <Network size={16} /> },
-    { id: 'admin', label: 'Admin', icon: <Settings size={16} /> },
+    ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <Settings size={16} /> }] : []),
   ];
 
   // ─── AUTH SCREENS ───────────────────────────────────────────────────────
@@ -193,6 +234,7 @@ function App() {
                 activeIp={activeIp}
                 onSelectDevice={handleSelectDevice}
                 isLoading={isDevicesLoading}
+                unreadCounts={unreadCounts}
               />
             </>
           )}
@@ -209,7 +251,6 @@ function App() {
           {activeTab === 'network' && (
             <div className="network-sidebar-info">
               <div className="ai-status glass-panel">
-                <Shield size={16} className={mlOnline ? 'text-encrypt' : ''} />
                 <div>
                   <h4>AI Overwatcher</h4>
                   <span className={mlOnline ? 'status-online' : 'status-offline'}>
@@ -233,6 +274,11 @@ function App() {
               </div>
             </div>
           )}
+          {activeTab === 'admin' && (
+            <div style={{ padding: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
+              Admin dashboard — server analytics, traffic logs, and peer activity.
+            </div>
+          )}
         </div>
 
         <div className="sidebar-footer">
@@ -244,6 +290,22 @@ function App() {
               <span className="profile-name">{profile?.displayName || 'Loading...'}</span>
               <span className="profile-ip text-mono">{profile?.ip || ''}</span>
             </div>
+            <button
+              onClick={() => setShowSettings(true)}
+              className="btn-icon"
+              style={{ color: 'var(--text-muted)' }}
+              title="Settings"
+            >
+              <Settings2 size={14} />
+            </button>
+            <button
+              onClick={logout}
+              className="btn-icon"
+              style={{ color: 'var(--text-muted)' }}
+              title="Logout"
+            >
+              <LogOut size={14} />
+            </button>
           </div>
         </div>
       </div>
@@ -267,6 +329,8 @@ function App() {
                   onSendClipboard={sendClipboardData}
                   onSendFile={sendSingleFile}
                   onSendBatchFiles={sendBatchFiles}
+                  uploadStatus={uploadStatus}
+                  onClearUploadStatus={clearUploadStatus}
                 />
               </>
             ) : (
@@ -297,6 +361,18 @@ function App() {
           <AdminDashboard />
         )}
       </main>
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          currentName={profile?.displayName || ''}
+          currentColor={profile?.avatarColor || '#00F0FF'}
+          onProfileUpdated={(name, color) => {
+            setProfile(prev => ({ ...prev, displayName: name, avatarColor: color }));
+          }}
+        />
+      )}
     </div>
   );
 }

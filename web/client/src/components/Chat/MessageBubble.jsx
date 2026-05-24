@@ -30,16 +30,27 @@ export const MessageBubble = ({ message, transfers, activeIp }) => {
     }
   };
 
-  const handleDownload = async (fileId, filename) => {
+  const handleDownload = async (fileId, filename, downloadUrl) => {
     try {
-      const blob = await downloadFile(fileId);
-      const url = window.URL.createObjectURL(new Blob([blob]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', filename);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode.removeChild(link);
+      if (downloadUrl) {
+        // Direct download via URL (Socket.IO transferred files)
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.setAttribute('download', filename);
+        document.body.appendChild(link);
+        link.click();
+        link.parentNode.removeChild(link);
+      } else {
+        // Legacy API download
+        const blob = await downloadFile(fileId);
+        const url = window.URL.createObjectURL(new Blob([blob]));
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', filename);
+        document.body.appendChild(link);
+        link.click();
+        link.parentNode.removeChild(link);
+      }
     } catch (err) {
       console.error('Download failed:', err);
     }
@@ -64,41 +75,52 @@ export const MessageBubble = ({ message, transfers, activeIp }) => {
     }
 
     if (message.type === 'file') {
-      const fileData = typeof message.content === 'string' ? JSON.parse(message.content) : message.content;
-      const transferId = message.id;
-      const activeTransfer = (transfers && transfers[transferId]) || fileData || {};
+      let fileData = {};
+      try {
+        // File content is stored as JSON in message.text
+        if (typeof message.text === 'string') {
+          fileData = JSON.parse(message.text);
+        } else if (message.content) {
+          fileData = typeof message.content === 'string' ? JSON.parse(message.content) : message.content;
+        }
+      } catch {
+        fileData = {};
+      }
 
-      const isComplete = activeTransfer.status === 'completed';
-      const isError = activeTransfer.status === 'error';
+      // Use data from parsed fileData OR from message-level fields (set by useChat)
+      const fileName = fileData.filename || message.fileName || 'Unknown file';
+      const fileSize = fileData.size || message.fileSize || 0;
+      const downloadUrl = fileData.downloadUrl || message.downloadUrl;
+      const status = fileData.status || 'completed';
+      const isComplete = status === 'completed';
+      const isError = status === 'error';
+
+      const fileSizeMB = (fileSize / 1024 / 1024).toFixed(2);
+      const fileSizeKB = (fileSize / 1024).toFixed(1);
+      const displaySize = fileSize > 1024 * 1024 ? `${fileSizeMB} MB` : `${fileSizeKB} KB`;
 
       return (
         <div className="message-file">
           <div className="file-info">
-            <div className="file-name truncate" title={activeTransfer.filename || activeTransfer.name}>
-              {activeTransfer.filename || activeTransfer.name}
+            <div className="file-name truncate" title={fileName}>
+              📄 {fileName}
             </div>
             <div className="file-size text-muted">
-              {((activeTransfer.size || activeTransfer.total || 0) / 1024 / 1024).toFixed(2)} MB
+              {displaySize}
             </div>
           </div>
 
-          {(!isComplete && !isError) && activeTransfer && (
-            <TransferProgress transfer={activeTransfer} />
-          )}
-
-          {isComplete && (
+          {isComplete && downloadUrl && (
             <div className="file-actions">
               <span className="file-status text-success">
                 <CheckCircle size={14} /> Verified
               </span>
-              {!isMine && (
-                <button
-                  className="btn-download"
-                  onClick={() => handleDownload(transferId, activeTransfer.filename || activeTransfer.name)}
-                >
-                  <Download size={14} /> Download
-                </button>
-              )}
+              <button
+                className="btn-download"
+                onClick={() => handleDownload(message.id, fileName, downloadUrl)}
+              >
+                <Download size={14} /> Download
+              </button>
             </div>
           )}
 

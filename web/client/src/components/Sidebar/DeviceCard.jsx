@@ -3,7 +3,7 @@ import './DeviceCard.css';
 import { Badge } from '../common/Badge';
 import { Laptop, Smartphone, Monitor, Wifi } from 'lucide-react';
 
-export const DeviceCard = ({ device, isActive, onClick, isDiscovered }) => {
+export const DeviceCard = ({ device, isActive, onClick, isDiscovered, unreadCount = 0 }) => {
   const isOnline = device.status === 'online' || device.connected;
   const displayName = device.displayName || device.name || device.hostname || device.ip;
 
@@ -43,6 +43,12 @@ export const DeviceCard = ({ device, isActive, onClick, isDiscovered }) => {
           {isDiscovered && <span className="discovered-tag">LAN Device</span>}
         </div>
       </div>
+      {/* Unread message badge */}
+      {unreadCount > 0 && (
+        <div className="unread-badge">
+          {unreadCount > 99 ? '99+' : unreadCount}
+        </div>
+      )}
     </div>
   );
 };

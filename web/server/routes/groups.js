@@ -19,13 +19,25 @@ const express = require('express');
 const router = express.Router();
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
-const tcpManager = require('../services/tcpManager');
-
 // ─── HELPERS ────────────────────────────────────────────────────────────────
 
-async function getSelfDeviceId() {
-    const self = await tcpManager.getSelfDevice();
-    return self.id;
+async function getDeviceIdFromRequest(req) {
+    const clientId = req.body?.clientId || req.query?.clientId;
+    if (clientId) {
+        const device = await prisma.device.findUnique({ where: { ip: clientId } });
+        if (device) return device.id;
+    }
+    // Fallback to server device
+    const os = require('os');
+    const nets = os.networkInterfaces();
+    let localIp = '127.0.0.1';
+    for (const name of Object.keys(nets)) {
+        for (const net of nets[name]) {
+            if (net.family === 'IPv4' && !net.internal) { localIp = net.address; break; }
+        }
+    }
+    const self = await prisma.device.findUnique({ where: { ip: localIp } });
+    return self ? self.id : null;
 }
 
 // ─── CREATE GROUP ───────────────────────────────────────────────────────────
@@ -35,7 +47,8 @@ router.post('/', async (req, res) => {
     if (!name) return res.status(400).json({ error: 'Group name is required' });
 
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
 
         // Generate a random avatar color
         const colors = ['#00F0FF', '#7000FF', '#22c55e', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#06b6d4'];
@@ -60,8 +73,7 @@ router.post('/', async (req, res) => {
             }
         });
 
-        // Broadcast group creation to connected peers
-        tcpManager.tcpEvents.emit('group:created', group);
+        // Group creation broadcast handled via Socket.IO in index.js
 
         res.json({ success: true, group });
     } catch (error) {
@@ -77,7 +89,8 @@ router.post('/', async (req, res) => {
 
 router.get('/', async (req, res) => {
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
 
         const groups = await prisma.group.findMany({
             where: {
@@ -102,7 +115,8 @@ router.get('/', async (req, res) => {
 
 router.get('/invites/pending', async (req, res) => {
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
 
         const invites = await prisma.groupInvite.findMany({
             where: {
@@ -129,7 +143,8 @@ router.post('/invites/:inviteId/respond', async (req, res) => {
     if (accept === undefined) return res.status(400).json({ error: 'accept (boolean) is required' });
 
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
         const invite = await prisma.groupInvite.findUnique({
             where: { id: req.params.inviteId },
             include: { group: true }
@@ -156,19 +171,14 @@ router.post('/invites/:inviteId/respond', async (req, res) => {
             });
 
             // System message
-            const self = await tcpManager.getSelfDevice();
+            const selfDevice = await prisma.device.findUnique({ where: { id: selfId } });
             await prisma.groupMessage.create({
                 data: {
                     groupId: invite.groupId,
                     fromDeviceId: selfId,
                     type: 'system',
-                    text: `${self.displayName || self.hostname || self.ip} joined the group`
+                    text: `${selfDevice?.displayName || 'User'} joined the group`
                 }
-            });
-
-            tcpManager.tcpEvents.emit('group:member_joined', {
-                groupId: invite.groupId,
-                deviceId: selfId
             });
         }
 
@@ -205,7 +215,8 @@ router.post('/:id/invite', async (req, res) => {
     if (!deviceIp) return res.status(400).json({ error: 'deviceIp is required' });
 
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
         const groupId = req.params.id;
 
         // Check if inviter is a member (preferably admin)
@@ -245,11 +256,7 @@ router.post('/:id/invite', async (req, res) => {
             }
         });
 
-        // Notify the target via Socket.IO / TCP if connected
-        tcpManager.tcpEvents.emit('group:invite', {
-            invite,
-            targetIp: deviceIp
-        });
+        // Notify via response only (Socket.IO handles real-time in index.js)
 
         res.json({ success: true, invite });
     } catch (error) {
@@ -264,7 +271,8 @@ router.post('/:id/invite', async (req, res) => {
 
 router.post('/:id/join', async (req, res) => {
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
         const groupId = req.params.id;
 
         // Check not already member
@@ -277,17 +285,16 @@ router.post('/:id/join', async (req, res) => {
             data: { groupId, deviceId: selfId, role: 'member' }
         });
 
-        const self = await tcpManager.getSelfDevice();
+        const selfDevice = await prisma.device.findUnique({ where: { id: selfId } });
         await prisma.groupMessage.create({
             data: {
                 groupId,
                 fromDeviceId: selfId,
                 type: 'system',
-                text: `${self.displayName || self.hostname || self.ip} joined the group`
+                text: `${selfDevice?.displayName || 'User'} joined the group`
             }
         });
 
-        tcpManager.tcpEvents.emit('group:member_joined', { groupId, deviceId: selfId });
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -298,24 +305,24 @@ router.post('/:id/join', async (req, res) => {
 
 router.post('/:id/leave', async (req, res) => {
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
         const groupId = req.params.id;
 
         await prisma.groupMember.delete({
             where: { groupId_deviceId: { groupId, deviceId: selfId } }
         });
 
-        const self = await tcpManager.getSelfDevice();
+        const selfDevice = await prisma.device.findUnique({ where: { id: selfId } });
         await prisma.groupMessage.create({
             data: {
                 groupId,
                 fromDeviceId: selfId,
                 type: 'system',
-                text: `${self.displayName || self.hostname || self.ip} left the group`
+                text: `${selfDevice?.displayName || 'User'} left the group`
             }
         });
 
-        tcpManager.tcpEvents.emit('group:member_left', { groupId, deviceId: selfId });
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -329,7 +336,8 @@ router.post('/:id/message', async (req, res) => {
     if (!text) return res.status(400).json({ error: 'text is required' });
 
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
         const groupId = req.params.id;
 
         // Verify membership
@@ -354,40 +362,8 @@ router.post('/:id/message', async (req, res) => {
             include: { device: true }
         });
 
-        for (const m of members) {
-            if (m.deviceId !== selfId) {
-                // Send via TCP if connected
-                const socket = tcpManager.getSocket(m.device.ip);
-                if (socket) {
-                    try {
-                        const payload = JSON.stringify({
-                            type: 'group_msg',
-                            groupId,
-                            text: msg.text,
-                            fromIp: (await tcpManager.getSelfDevice()).ip,
-                            fromName: msg.fromDevice.displayName || msg.fromDevice.hostname || msg.fromDevice.ip,
-                            timestamp: msg.timestamp.toISOString(),
-                            msgId: msg.id
-                        }) + '\n';
-                        socket.write(payload);
-                    } catch (err) {
-                        console.error(`Failed to send group msg to ${m.device.ip}:`, err.message);
-                    }
-                }
-            }
-        }
-
-        // Emit for local Socket.IO
-        tcpManager.tcpEvents.emit('group:message', {
-            id: msg.id,
-            groupId,
-            text: msg.text,
-            type: 'chat',
-            fromDeviceId: selfId,
-            fromDevice: msg.fromDevice,
-            timestamp: msg.timestamp,
-            isMine: true
-        });
+        // Group messages are sent via Socket.IO in index.js
+        // This REST endpoint just saves to DB
 
         res.json({ success: true, message: msg });
     } catch (error) {
@@ -420,7 +396,8 @@ router.get('/:id/messages', async (req, res) => {
 
 router.delete('/:id/messages/:msgId', async (req, res) => {
     try {
-        const selfId = await getSelfDeviceId();
+        const selfId = await getDeviceIdFromRequest(req);
+        if (!selfId) return res.status(401).json({ error: 'Not authenticated' });
         const groupId = req.params.id;
 
         // Check admin
@@ -436,10 +413,7 @@ router.delete('/:id/messages/:msgId', async (req, res) => {
             data: { deleted: true }
         });
 
-        tcpManager.tcpEvents.emit('group:message_deleted', {
-            groupId,
-            messageId: req.params.msgId
-        });
+        // Deletion handled, no tcpEvents needed
 
         res.json({ success: true });
     } catch (error) {

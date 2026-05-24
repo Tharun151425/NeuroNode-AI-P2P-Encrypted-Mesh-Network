@@ -22,13 +22,22 @@ export const useAnomaly = () => {
       }
     };
     fetchStatus();
-    const interval = setInterval(fetchStatus, 30000);
+    // Poll less frequently since we now get real-time updates via socket
+    const interval = setInterval(fetchStatus, 60000);
     return () => clearInterval(interval);
   }, []);
 
-  // Socket events
+  // Socket events — including real-time ML status updates
   useEffect(() => {
     if (!socket) return;
+
+    // Real-time ML status from anomalyBridge (fires every 15s or on change)
+    const handleAnomalyStatus = (data) => {
+      if (data && typeof data.mlOnline === 'boolean') {
+        setMlOnline(data.mlOnline);
+        setDetectionMode(data.detectionMode || (data.mlOnline ? 'neural_network' : 'rule_based'));
+      }
+    };
 
     const handleScores = (data) => {
       if (Array.isArray(data)) {
@@ -56,12 +65,14 @@ export const useAnomaly = () => {
       });
     };
 
+    socket.on('anomaly:status', handleAnomalyStatus);
     socket.on('anomaly:scores', handleScores);
     socket.on('quarantine:alert', handleQuarantineAlert);
     socket.on('quarantine:lifted', handleQuarantineLifted);
     socket.on('anomaly:warning', handleWarning);
 
     return () => {
+      socket.off('anomaly:status', handleAnomalyStatus);
       socket.off('anomaly:scores', handleScores);
       socket.off('quarantine:alert', handleQuarantineAlert);
       socket.off('quarantine:lifted', handleQuarantineLifted);

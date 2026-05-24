@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import './ChatInput.css';
+import { FileUploadStatus } from './FileUploadStatus';
 import { Paperclip, Send, ClipboardPaste, EyeOff, Clock, X } from 'lucide-react';
 
 const EXPIRY_OPTIONS = [
@@ -11,7 +12,7 @@ const EXPIRY_OPTIONS = [
   { label: '1 week', value: 604800 },
 ];
 
-export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile, onSendBatchFiles }) => {
+export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile, onSendBatchFiles, uploadStatus, onClearUploadStatus }) => {
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isSpoiler, setIsSpoiler] = useState(false);
@@ -96,6 +97,8 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
 
   return (
     <div className="chat-input-container glass-panel">
+      {/* File upload status indicator */}
+      <FileUploadStatus status={uploadStatus} onDismiss={onClearUploadStatus} />
       {/* Pending files preview */}
       {pendingFiles.length > 0 && (
         <div className="pending-files">

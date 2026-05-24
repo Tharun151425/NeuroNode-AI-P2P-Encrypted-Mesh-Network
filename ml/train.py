@@ -2,10 +2,11 @@
 ST-GNN Training Script — Trains the Spatio-Temporal Graph Neural Network.
 
 Usage:
-    python train.py [--dataset data/dataset.pt] [--epochs 100] [--lr 0.001]
+    python train.py [--dataset data/dataset.pt] [--epochs 200] [--lr 0.0005]
     
 Features:
     - Weighted binary cross-entropy (handles class imbalance)
+    - Label smoothing for better generalization
     - Learning rate scheduling (ReduceLROnPlateau)
     - Early stopping with patience
     - Comprehensive metrics (Accuracy, Precision, Recall, F1, AUC-ROC)
@@ -182,11 +183,15 @@ def train(args):
     print(f"   Positive class weight: {pos_weight:.2f}")
     criterion = nn.BCELoss()  # Applied per-sample, weighting handled manually
     
-    # Optimizer
+    # Optimizer — reduced LR and weight decay for stability
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    # Gentler LR decay: factor=0.7 instead of 0.5, patience=15 instead of 10
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6
+        optimizer, mode='min', factor=0.7, patience=15, min_lr=1e-6
     )
+    
+    # Label smoothing: instead of hard 0/1, use 0.05/0.95 to prevent overconfidence
+    label_smooth = args.label_smooth
     
     # Training loop
     best_val_f1 = 0.0
@@ -199,7 +204,7 @@ def train(args):
     
     print(f"\n{'='*70}")
     print(f"  Training ST-GNN for {args.epochs} epochs")
-    print(f"  LR: {args.lr} | Weight Decay: {args.weight_decay} | Dropout: {args.dropout}")
+    print(f"  LR: {args.lr} | Weight Decay: {args.weight_decay} | Dropout: {args.dropout} | Label Smooth: {label_smooth}")
     print(f"{'='*70}\n")
     
     start_time = time.time()
@@ -224,8 +229,10 @@ def train(args):
             if use_amp:
                 with torch.amp.autocast('cuda'):
                     scores = model(seq_device)
+                    # Apply label smoothing
+                    smoothed_labels = labels * (1 - label_smooth) + (1 - labels) * label_smooth
                     weights = torch.where(labels == 1, pos_weight, 1.0)
-                    loss = (nn.BCELoss(reduction='none')(scores, labels) * weights).mean()
+                    loss = (nn.BCELoss(reduction='none')(scores, smoothed_labels) * weights).mean()
                 scaler.scale(loss).backward()
                 scaler.unscale_(optimizer)
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
@@ -233,8 +240,10 @@ def train(args):
                 scaler.update()
             else:
                 scores = model(seq_device)
+                # Apply label smoothing
+                smoothed_labels = labels * (1 - label_smooth) + (1 - labels) * label_smooth
                 weights = torch.where(labels == 1, pos_weight, 1.0)
-                loss = (nn.BCELoss(reduction='none')(scores, labels) * weights).mean()
+                loss = (nn.BCELoss(reduction='none')(scores, smoothed_labels) * weights).mean()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
                 optimizer.step()
@@ -335,16 +344,17 @@ def train(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Train ST-GNN for anomaly detection')
     parser.add_argument('--dataset', default='data/dataset.pt', help='Dataset path')
-    parser.add_argument('--epochs', type=int, default=100, help='Training epochs')
-    parser.add_argument('--lr', type=float, default=0.001, help='Learning rate')
-    parser.add_argument('--weight-decay', type=float, default=1e-4, help='Weight decay')
+    parser.add_argument('--epochs', type=int, default=200, help='Training epochs')
+    parser.add_argument('--lr', type=float, default=0.0005, help='Learning rate (lower = more stable)')
+    parser.add_argument('--weight-decay', type=float, default=5e-5, help='Weight decay (L2 regularization)')
     parser.add_argument('--hidden-dim', type=int, default=64, help='GraphSAGE hidden dim')
     parser.add_argument('--lstm-hidden', type=int, default=32, help='LSTM hidden dim')
     parser.add_argument('--lstm-layers', type=int, default=2, help='LSTM layers')
     parser.add_argument('--num-heads', type=int, default=4, help='Attention heads')
     parser.add_argument('--dropout', type=float, default=0.3, help='Dropout rate')
-    parser.add_argument('--patience', type=int, default=20, help='Early stopping patience')
+    parser.add_argument('--patience', type=int, default=40, help='Early stopping patience (epochs)')
     parser.add_argument('--val-ratio', type=float, default=0.2, help='Validation ratio')
+    parser.add_argument('--label-smooth', type=float, default=0.05, help='Label smoothing (0=hard labels, 0.1=softer)')
     
     args = parser.parse_args()
     train(args)

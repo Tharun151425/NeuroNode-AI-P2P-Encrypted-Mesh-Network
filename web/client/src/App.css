@@ -110,6 +110,14 @@
   gap: 10px;
 }
 
+.profile-info .btn-icon {
+  flex-shrink: 0;
+}
+
+.profile-info .btn-icon:first-of-type {
+  margin-left: auto;
+}
+
 .profile-avatar {
   width: 32px;
   height: 32px;

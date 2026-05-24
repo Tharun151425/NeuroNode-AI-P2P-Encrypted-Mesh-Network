@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getGroups, createGroup, getGroupMessages, sendGroupMessage, 
          deleteGroupMessage, getPendingInvites, respondToInvite,
-         inviteToGroup, leaveGroup } from '../services/api';
+         inviteToGroup, leaveGroup, getVirtualIp } from '../services/api';
 import { useSocket } from './useSocket';
 
 export const useGroups = () => {
@@ -110,9 +110,15 @@ export const useGroups = () => {
   }, [fetchGroups]);
 
   const handleSendMessage = useCallback(async (text) => {
-    if (!activeGroupId || !text.trim()) return;
-    await sendGroupMessage(activeGroupId, text);
-  }, [activeGroupId]);
+    if (!activeGroupId || !text.trim() || !socket) return;
+    const virtualIp = getVirtualIp();
+    // Send via Socket.IO for real-time delivery
+    socket.emit('group:send', {
+      virtualIp,
+      groupId: activeGroupId,
+      text: text.trim()
+    });
+  }, [activeGroupId, socket]);
 
   const handleDeleteMessage = useCallback(async (msgId) => {
     if (!activeGroupId) return;

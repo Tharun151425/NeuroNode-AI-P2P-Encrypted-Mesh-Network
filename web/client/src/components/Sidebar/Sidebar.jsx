@@ -9,7 +9,8 @@ export const Sidebar = ({
   discoveredDevices = [],
   activeIp,
   onSelectDevice,
-  isLoading
+  isLoading,
+  unreadCounts = {}
 }) => {
   return (
     <div className="sidebar-inner">
@@ -32,6 +33,7 @@ export const Sidebar = ({
                     device={device}
                     isActive={activeIp === device.ip}
                     onClick={() => onSelectDevice(device.ip)}
+                    unreadCount={unreadCounts[device.ip] || 0}
                   />
                 ))
               )}
@@ -51,6 +53,7 @@ export const Sidebar = ({
                     device={device}
                     isActive={activeIp === device.ip}
                     onClick={() => onSelectDevice(device.ip)}
+                    unreadCount={unreadCounts[device.ip] || 0}
                   />
                 ))}
               </div>

@@ -4,21 +4,13 @@ import { io } from 'socket.io-client';
 let socketInstance = null;
 let registered = false;
 
-export function getClientId() {
-  let id = localStorage.getItem('neuronode_clientId');
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem('neuronode_clientId', id);
-  }
-  return id;
-}
-
 function doRegister() {
   if (!socketInstance || !socketInstance.connected) return;
-  const clientId = getClientId();
+  const virtualIp = localStorage.getItem('neuronode_virtualIp');
+  if (!virtualIp) return; // Not logged in yet
   const displayName = localStorage.getItem('neuronode_name') || 'Anonymous';
   const avatarColor = localStorage.getItem('neuronode_color') || '#7000FF';
-  socketInstance.emit('register', { clientId, displayName, avatarColor });
+  socketInstance.emit('register', { virtualIp, displayName, avatarColor });
   registered = true;
 }
 
@@ -31,10 +23,17 @@ function getSocket() {
     });
 
     socketInstance.on('connect', () => {
+      registered = false; // re-register on reconnect
       doRegister();
     });
   }
   return socketInstance;
+}
+
+// Call this after login/register to re-register the socket
+export function reRegisterSocket() {
+  registered = false;
+  doRegister();
 }
 
 export const useSocket = () => {
@@ -51,7 +50,6 @@ export const useSocket = () => {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
 
-    // Sync state if already connected
     setIsConnected(socket.connected);
 
     return () => {

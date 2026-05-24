@@ -21,15 +21,32 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: { origin: '*' },
-  transports: ['websocket', 'polling']
+  transports: ['websocket', 'polling'],
+  maxHttpBufferSize: 100 * 1024 * 1024 // 100 MB — allows large file transfers (MP4, PDF, etc.)
 });
+
+// File extensions blocked for security reasons
+const BLOCKED_EXTENSIONS = ['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.msi', '.com', '.dll', '.sys'];
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
 
 app.use(cors());
 app.use(express.json());
 
+// Serve uploaded files
+const uploadsDir = path.join(__dirname, 'uploads');
+const fs = require('fs');
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+app.use('/uploads', express.static(uploadsDir));
+
 // Serve client build in production
 const clientDist = path.join(__dirname, '..', 'client', 'dist');
 app.use(express.static(clientDist));
+
+// Mount route modules
+const transferRoutes = require('./routes/transfer');
+const groupRoutes = require('./routes/groups');
+app.use('/api/transfer', transferRoutes);
+app.use('/api/groups', groupRoutes);
 
 // ─── WEB CLIENT REGISTRY ────────────────────────────────────────────────────
 // Tracks every connected browser tab by its UUID.
@@ -53,6 +70,12 @@ function hashPassword(pw) {
   return crypto.createHash('sha256').update(pw).digest('hex');
 }
 
+// Generate a stable virtualIp from username
+function usernameToVirtualIp(username) {
+  const hash = crypto.createHash('md5').update(username.toLowerCase().trim()).digest('hex');
+  return `user-${hash.slice(0, 8)}`;
+}
+
 // Get or create the "self" device row (the server host)
 let selfDevice = null;
 async function getSelfDevice() {
@@ -66,45 +89,30 @@ async function getSelfDevice() {
   return selfDevice;
 }
 
-// Ensure a Device row exists for a given clientId (used as the ip field for web clients)
-async function ensureDevice(clientId, displayName, avatarColor, password) {
-  const virtualIp = `web-${clientId.slice(0, 8)}`;
-  let device = await prisma.device.findUnique({ where: { ip: virtualIp } });
-  if (!device) {
-    device = await prisma.device.create({
-      data: {
-        ip: virtualIp,
-        displayName: displayName || 'Anonymous',
-        avatarColor: avatarColor || '#7000FF',
-        password: password ? hashPassword(password) : null,
-        hostname: `web-client-${clientId.slice(0, 8)}`
-      }
-    });
-  }
-  return device;
-}
-
 // ─── AUTH & PROFILE ROUTES ──────────────────────────────────────────────────
 
-// Register a new user
+// Register a new user (username-based)
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const { clientId, displayName, avatarColor, password } = req.body;
-    if (!clientId || !displayName || !password) {
-      return res.status(400).json({ error: 'clientId, displayName, and password are required' });
+    const { username, displayName, avatarColor, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password are required' });
     }
-    const virtualIp = `web-${clientId.slice(0, 8)}`;
+    const name = (displayName || username).trim();
+    const virtualIp = usernameToVirtualIp(username);
+
+    // Check if username already taken
     const existing = await prisma.device.findUnique({ where: { ip: virtualIp } });
     if (existing) {
-      return res.status(409).json({ error: 'User already registered. Please login.' });
+      return res.status(409).json({ error: 'Username already taken. Please login.' });
     }
     const device = await prisma.device.create({
       data: {
         ip: virtualIp,
-        displayName,
+        displayName: name,
         avatarColor: avatarColor || '#7000FF',
         password: hashPassword(password),
-        hostname: `web-client-${clientId.slice(0, 8)}`
+        hostname: `user-${username.toLowerCase().trim()}`
       }
     });
     res.json({ success: true, device: { id: device.id, ip: device.ip, displayName: device.displayName, avatarColor: device.avatarColor } });
@@ -114,19 +122,19 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-// Login
+// Login (username + password)
 app.post('/api/auth/login', async (req, res) => {
   try {
-    const { clientId, password } = req.body;
-    if (!clientId || !password) {
-      return res.status(400).json({ error: 'clientId and password are required' });
+    const { username, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password are required' });
     }
-    const virtualIp = `web-${clientId.slice(0, 8)}`;
+    const virtualIp = usernameToVirtualIp(username);
     const device = await prisma.device.findUnique({ where: { ip: virtualIp } });
     if (!device) {
       return res.status(404).json({ error: 'User not found. Please register first.' });
     }
-    if (device.password && device.password !== hashPassword(password)) {
+    if (!device.password || device.password !== hashPassword(password)) {
       return res.status(401).json({ error: 'Wrong password' });
     }
     await prisma.device.update({ where: { ip: virtualIp }, data: { lastSeen: new Date() } });
@@ -137,19 +145,23 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-// Get profile by clientId
+// Get profile by username or virtualIp
 app.get('/api/profile', async (req, res) => {
   try {
-    const clientId = req.query.clientId;
-    if (clientId) {
-      const virtualIp = `web-${clientId.slice(0, 8)}`;
-      const device = await prisma.device.findUnique({ where: { ip: virtualIp } });
+    const username = req.query.username;
+    const virtualIp = req.query.virtualIp;
+    if (username) {
+      const vip = usernameToVirtualIp(username);
+      const device = await prisma.device.findUnique({ where: { ip: vip } });
       if (device) {
         return res.json({ id: device.id, ip: device.ip, displayName: device.displayName, avatarColor: device.avatarColor, hostname: device.hostname });
       }
-      return res.json({ ip: virtualIp, displayName: null, avatarColor: null });
+      return res.json({ ip: vip, displayName: null, avatarColor: null });
     }
-    // Fallback: return self device
+    if (virtualIp) {
+      const device = await prisma.device.findUnique({ where: { ip: virtualIp } });
+      if (device) return res.json({ id: device.id, ip: device.ip, displayName: device.displayName, avatarColor: device.avatarColor, hostname: device.hostname });
+    }
     const self = await getSelfDevice();
     res.json({ id: self.id, ip: self.ip, displayName: self.displayName, avatarColor: self.avatarColor, hostname: self.hostname });
   } catch (err) {
@@ -160,17 +172,43 @@ app.get('/api/profile', async (req, res) => {
 // Update profile
 app.post('/api/profile', async (req, res) => {
   try {
-    const { clientId, displayName, avatarColor } = req.body;
-    if (!clientId) return res.status(400).json({ error: 'clientId required' });
-    const virtualIp = `web-${clientId.slice(0, 8)}`;
+    const { virtualIp, displayName, avatarColor } = req.body;
+    if (!virtualIp) return res.status(400).json({ error: 'virtualIp required' });
     const device = await prisma.device.upsert({
       where: { ip: virtualIp },
       update: { displayName, avatarColor, lastSeen: new Date() },
-      create: { ip: virtualIp, displayName, avatarColor, hostname: `web-client-${clientId.slice(0, 8)}` }
+      create: { ip: virtualIp, displayName, avatarColor, hostname: virtualIp }
     });
-    // Notify all connected clients of the profile update
+    // Update in-memory client registry
+    const client = webClients.get(virtualIp);
+    if (client) {
+      client.displayName = displayName;
+      client.avatarColor = avatarColor;
+    }
     io.emit('device:profile_updated', { ip: device.ip, displayName: device.displayName, avatarColor: device.avatarColor });
     res.json({ success: true, device: { id: device.id, ip: device.ip, displayName: device.displayName, avatarColor: device.avatarColor } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Change password
+app.post('/api/auth/change-password', async (req, res) => {
+  try {
+    const { virtualIp, currentPassword, newPassword } = req.body;
+    if (!virtualIp || !currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'virtualIp, currentPassword, and newPassword required' });
+    }
+    const device = await prisma.device.findUnique({ where: { ip: virtualIp } });
+    if (!device) return res.status(404).json({ error: 'User not found' });
+    if (device.password !== hashPassword(currentPassword)) {
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    }
+    await prisma.device.update({
+      where: { ip: virtualIp },
+      data: { password: hashPassword(newPassword) }
+    });
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -181,8 +219,7 @@ app.post('/api/profile', async (req, res) => {
 app.get('/api/devices', async (req, res) => {
   try {
     const self = await getSelfDevice();
-    const myClientId = req.query.clientId;
-    const myVirtualIp = myClientId ? `web-${myClientId.slice(0, 8)}` : null;
+    const myVirtualIp = req.query.virtualIp || null;
 
     const online = [];
     const offline = [];
@@ -196,12 +233,13 @@ app.get('/api/devices', async (req, res) => {
       isSelf: self.ip === myVirtualIp,
       connected: true,
       status: 'online',
-      isNeuroNode: true
+      isNeuroNode: true,
+      isServer: true
     });
 
     // Add all connected web clients
     for (const [cid, client] of webClients) {
-      if (cid === myClientId) continue; // Don't show yourself as a peer
+      if (cid === myVirtualIp) continue; // Don't show yourself as a peer
       online.push({
         ip: client.virtualIp,
         hostname: client.displayName,
@@ -268,8 +306,7 @@ app.get('/api/chat/history/:targetId', async (req, res) => {
     const myClientId = req.query.clientId;
     if (!myClientId) return res.json([]);
 
-    const myVirtualIp = `web-${myClientId.slice(0, 8)}`;
-    const myDevice = await prisma.device.findUnique({ where: { ip: myVirtualIp } });
+    const myDevice = await prisma.device.findUnique({ where: { ip: myClientId } });
     const targetDevice = await prisma.device.findUnique({ where: { ip: targetId } });
 
     if (!myDevice || !targetDevice) return res.json([]);
@@ -325,8 +362,7 @@ app.put('/api/chat/message/:msgId', async (req, res) => {
     const { text, clientId } = req.body;
     if (!clientId || !text) return res.status(400).json({ error: 'clientId and text required' });
 
-    const myVirtualIp = `web-${clientId.slice(0, 8)}`;
-    const myDevice = await prisma.device.findUnique({ where: { ip: myVirtualIp } });
+    const myDevice = await prisma.device.findUnique({ where: { ip: clientId } });
     const message = await prisma.message.findUnique({ where: { id: msgId } });
 
     if (!message || !myDevice || message.fromDeviceId !== myDevice.id) {
@@ -352,8 +388,7 @@ app.delete('/api/chat/message/:msgId', async (req, res) => {
     const clientId = req.query.clientId;
     if (!clientId) return res.status(400).json({ error: 'clientId required' });
 
-    const myVirtualIp = `web-${clientId.slice(0, 8)}`;
-    const myDevice = await prisma.device.findUnique({ where: { ip: myVirtualIp } });
+    const myDevice = await prisma.device.findUnique({ where: { ip: clientId } });
     const message = await prisma.message.findUnique({ where: { id: msgId } });
 
     if (!message || !myDevice || message.fromDeviceId !== myDevice.id) {
@@ -486,6 +521,195 @@ app.post('/api/quarantine/appeal', async (req, res) => {
   }
 });
 
+// ─── NETWORK EDGES (Communication-based graph topology) ─────────────────────
+
+app.get('/api/network/edges', async (req, res) => {
+  try {
+    // Get all direct message pairs
+    const messages = await prisma.message.findMany({
+      where: { deleted: false },
+      select: {
+        fromDevice: { select: { ip: true } },
+        toDevice: { select: { ip: true } }
+      }
+    });
+
+    // Get all file transfer pairs
+    const files = await prisma.fileTransfer.findMany({
+      select: {
+        fromDevice: { select: { ip: true } },
+        toDevice: { select: { ip: true } }
+      }
+    });
+
+    // Build edge map: key = sorted(ip1, ip2), value = count
+    const edgeMap = new Map();
+    const addEdge = (ip1, ip2, edgeType = 'communication') => {
+      if (!ip1 || !ip2 || ip1 === ip2) return;
+      const key = [ip1, ip2].sort().join('::');
+      const existing = edgeMap.get(key) || { count: 0, type: edgeType };
+      existing.count += 1;
+      // communication edges override hub edges
+      if (edgeType === 'communication') existing.type = 'communication';
+      edgeMap.set(key, existing);
+    };
+
+    for (const m of messages) {
+      addEdge(m.fromDevice.ip, m.toDevice.ip, 'communication');
+    }
+    for (const f of files) {
+      addEdge(f.fromDevice.ip, f.toDevice.ip, 'communication');
+    }
+
+    // BUG 4 FIX: Server hub must have edges to ALL online clients
+    const self = await getSelfDevice();
+    const serverIp = self.ip;
+    for (const [cid, client] of webClients) {
+      // Only add hub edge if no communication edge already exists
+      const key = [serverIp, client.virtualIp].sort().join('::');
+      if (!edgeMap.has(key)) {
+        edgeMap.set(key, { count: 1, type: 'hub' });
+      }
+    }
+
+    const edges = Array.from(edgeMap.entries()).map(([key, data]) => {
+      const [source, target] = key.split('::');
+      return { source, target, weight: data.count, type: data.type };
+    });
+
+    res.json(edges);
+  } catch (err) {
+    console.error('Network edges error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── GROUP MANAGEMENT (rename, kick) ────────────────────────────────────────
+
+// Rename group (admin only)
+app.put('/api/groups/:id', async (req, res) => {
+  try {
+    const { name, description, clientId } = req.body;
+    if (!clientId) return res.status(400).json({ error: 'clientId required' });
+    const device = await prisma.device.findUnique({ where: { ip: clientId } });
+    if (!device) return res.status(401).json({ error: 'Not authenticated' });
+
+    const membership = await prisma.groupMember.findUnique({
+      where: { groupId_deviceId: { groupId: req.params.id, deviceId: device.id } }
+    });
+    if (!membership || membership.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can rename groups' });
+    }
+
+    const updateData = {};
+    if (name) updateData.name = name;
+    if (description !== undefined) updateData.description = description;
+
+    const group = await prisma.group.update({
+      where: { id: req.params.id },
+      data: updateData,
+      include: { members: { include: { device: true } } }
+    });
+
+    // System message
+    await prisma.groupMessage.create({
+      data: {
+        groupId: req.params.id,
+        fromDeviceId: device.id,
+        type: 'system',
+        text: `${device.displayName} renamed the group to "${name}"`
+      }
+    });
+
+    io.emit('group:updated', { groupId: group.id, name: group.name, description: group.description });
+    res.json({ success: true, group });
+  } catch (err) {
+    if (err.code === 'P2002') return res.status(409).json({ error: 'Group name already exists' });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Kick member (admin only)
+app.delete('/api/groups/:id/members/:deviceIp', async (req, res) => {
+  try {
+    const clientId = req.query.clientId;
+    if (!clientId) return res.status(400).json({ error: 'clientId required' });
+    const adminDevice = await prisma.device.findUnique({ where: { ip: clientId } });
+    if (!adminDevice) return res.status(401).json({ error: 'Not authenticated' });
+
+    const groupId = req.params.id;
+    const targetIp = req.params.deviceIp;
+
+    // Check admin
+    const adminMembership = await prisma.groupMember.findUnique({
+      where: { groupId_deviceId: { groupId, deviceId: adminDevice.id } }
+    });
+    if (!adminMembership || adminMembership.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admins can kick members' });
+    }
+
+    // Find target device
+    const targetDevice = await prisma.device.findUnique({ where: { ip: targetIp } });
+    if (!targetDevice) return res.status(404).json({ error: 'Target device not found' });
+
+    // Can't kick yourself
+    if (targetDevice.id === adminDevice.id) {
+      return res.status(400).json({ error: 'Cannot kick yourself' });
+    }
+
+    // Remove member
+    await prisma.groupMember.delete({
+      where: { groupId_deviceId: { groupId, deviceId: targetDevice.id } }
+    });
+
+    // System message
+    await prisma.groupMessage.create({
+      data: {
+        groupId,
+        fromDeviceId: adminDevice.id,
+        type: 'system',
+        text: `${adminDevice.displayName} removed ${targetDevice.displayName || targetIp} from the group`
+      }
+    });
+
+    io.emit('group:member_kicked', { groupId, kickedIp: targetIp });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Search users by display name (for group invites)
+app.get('/api/users/search', async (req, res) => {
+  try {
+    const q = req.query.q;
+    if (!q || q.length < 2) return res.json([]);
+    const devices = await prisma.device.findMany({
+      where: {
+        OR: [
+          { displayName: { contains: q } },
+          { ip: { contains: q } },
+          { hostname: { contains: q } }
+        ],
+        isSelf: false
+      },
+      select: { ip: true, displayName: true, avatarColor: true },
+      take: 10
+    });
+    res.json(devices);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── ADMIN CHECK ────────────────────────────────────────────────────────────
+
+app.get('/api/admin/check', (req, res) => {
+  const requestVirtualIp = req.query.virtualIp || '';
+  const isAdmin = requestVirtualIp === usernameToVirtualIp('tharun') || requestVirtualIp === usernameToVirtualIp('admin');
+  res.json({ isAdmin });
+});
+
 // ─── SPA FALLBACK ───────────────────────────────────────────────────────────
 
 app.get('{*path}', (req, res) => {
@@ -497,14 +721,12 @@ app.get('{*path}', (req, res) => {
 io.on('connection', (socket) => {
   console.log(`[Socket] New connection: ${socket.id}`);
 
-  // Client registers with its UUID
+  // Client registers with its virtualIp
   socket.on('register', async (data) => {
-    const { clientId, displayName, avatarColor } = data || {};
-    if (!clientId) return;
+    const { virtualIp, displayName, avatarColor } = data || {};
+    if (!virtualIp) return;
 
-    const virtualIp = `web-${clientId.slice(0, 8)}`;
-
-    webClients.set(clientId, {
+    webClients.set(virtualIp, {
       socketId: socket.id,
       ip: socket.handshake.address,
       virtualIp,
@@ -517,23 +739,22 @@ io.on('connection', (socket) => {
       await prisma.device.upsert({
         where: { ip: virtualIp },
         update: { lastSeen: new Date(), displayName, avatarColor },
-        create: { ip: virtualIp, displayName, avatarColor, hostname: `web-${clientId.slice(0, 8)}` }
+        create: { ip: virtualIp, displayName, avatarColor, hostname: virtualIp }
       });
     } catch (e) { /* ignore */ }
 
     // Broadcast that a new device came online
     io.emit('device:online', { ip: virtualIp, displayName, avatarColor });
-    console.log(`[Socket] Registered client: ${clientId} -> ${displayName} (${virtualIp})`);
+    console.log(`[Socket] Registered: ${displayName} (${virtualIp})`);
   });
 
   // ─── CHAT via Socket.IO ─────────────────────────────────────────────────
   socket.on('chat:send', async (data) => {
-    const { clientId, targetIp, text, type, isSpoiler, expiresIn } = data || {};
-    if (!clientId || !targetIp || !text) return;
+    const { virtualIp: senderIp, targetIp, text, type, isSpoiler, expiresIn } = data || {};
+    if (!senderIp || !targetIp || !text) return;
 
     try {
-      const myVirtualIp = `web-${clientId.slice(0, 8)}`;
-      const myDevice = await prisma.device.findUnique({ where: { ip: myVirtualIp } });
+      const myDevice = await prisma.device.findUnique({ where: { ip: senderIp } });
       const targetDevice = await prisma.device.findUnique({ where: { ip: targetIp } });
 
       if (!myDevice || !targetDevice) {
@@ -541,13 +762,11 @@ io.on('connection', (socket) => {
         return;
       }
 
-      // Compute expiresAt
       let expiresAt = null;
       if (expiresIn && expiresIn > 0) {
         expiresAt = new Date(Date.now() + expiresIn * 1000);
       }
 
-      // Save to DB
       const message = await prisma.message.create({
         data: {
           fromDeviceId: myDevice.id,
@@ -564,30 +783,28 @@ io.on('connection', (socket) => {
         text: message.text,
         type: message.type,
         timestamp: message.timestamp,
-        senderIp: myVirtualIp,
+        senderIp: senderIp,
         senderName: myDevice.displayName,
         isSpoiler: message.isSpoiler,
         expiresAt: message.expiresAt,
         edited: false
       };
 
-      // Send to sender with isMine=true
       socket.emit('chat:message', { ...msgPayload, isMine: true });
 
-      // Send to target with isMine=false
-      const targetClient = [...webClients.entries()].find(([, v]) => v.virtualIp === targetIp);
+      const targetClient = webClients.get(targetIp);
       if (targetClient) {
-        const targetSocket = io.sockets.sockets.get(targetClient[1].socketId);
+        const targetSocket = io.sockets.sockets.get(targetClient.socketId);
         if (targetSocket) {
           targetSocket.emit('chat:message', { ...msgPayload, isMine: false });
         }
       }
 
-      // Log telemetry
+      // Log telemetry for ML
       try {
         await prisma.trafficEvent.create({
           data: {
-            sourceIp: myVirtualIp,
+            sourceIp: senderIp,
             destIp: targetIp,
             eventType: type || 'chat',
             payloadSize: Buffer.byteLength(text, 'utf8'),
@@ -603,14 +820,229 @@ io.on('connection', (socket) => {
     }
   });
 
+  // ─── FILE TRANSFER via Socket.IO ────────────────────────────────────────
+  socket.on('file:send', async (data) => {
+    const { virtualIp: senderIp, targetIp, fileName, fileData, fileSize, fileType } = data || {};
+    if (!senderIp || !targetIp || !fileName || !fileData) return;
+
+    // Check blocked extensions
+    const ext = require('path').extname(fileName).toLowerCase();
+    if (BLOCKED_EXTENSIONS.includes(ext)) {
+      socket.emit('file:rejected', {
+        fileName,
+        reason: `File rejected: ${ext} files are not permitted for security reasons.`,
+        blockedExtensions: BLOCKED_EXTENSIONS
+      });
+      return;
+    }
+
+    try {
+      const myDevice = await prisma.device.findUnique({ where: { ip: senderIp } });
+      const targetDevice = await prisma.device.findUnique({ where: { ip: targetIp } });
+      if (!myDevice || !targetDevice) {
+        socket.emit('file:error', { error: 'Device not found' });
+        return;
+      }
+
+      // Save file to disk
+      const uniqueName = Date.now() + '-' + Math.round(Math.random() * 1E9) + '-' + fileName;
+      const filePath = require('path').join(__dirname, 'uploads', uniqueName);
+      const buffer = Buffer.from(fileData, 'base64');
+      require('fs').writeFileSync(filePath, buffer);
+
+      const downloadUrl = `/uploads/${uniqueName}`;
+
+      // Save to FileTransfer table
+      const fileRecord = await prisma.fileTransfer.create({
+        data: {
+          fromDeviceId: myDevice.id,
+          toDeviceId: targetDevice.id,
+          filename: uniqueName,
+          originalName: fileName,
+          size: buffer.length,
+          status: 'complete',
+          filePath: filePath
+        }
+      });
+
+      // ALSO save as a Message record (type='file') so it persists in chat history
+      const fileContent = JSON.stringify({
+        filename: fileName,
+        size: buffer.length,
+        downloadUrl: downloadUrl,
+        status: 'completed',
+        fileType: fileType || 'application/octet-stream'
+      });
+      const fileMessage = await prisma.message.create({
+        data: {
+          fromDeviceId: myDevice.id,
+          toDeviceId: targetDevice.id,
+          type: 'file',
+          text: fileContent
+        }
+      });
+
+      const filePayload = {
+        id: fileMessage.id,
+        fileName: fileName,
+        fileSize: buffer.length,
+        fileType: fileType || 'application/octet-stream',
+        downloadUrl: downloadUrl,
+        senderIp: senderIp,
+        senderName: myDevice.displayName,
+        timestamp: fileMessage.timestamp
+      };
+
+      socket.emit('file:received', { ...filePayload, isMine: true });
+
+      const targetClient = webClients.get(targetIp);
+      if (targetClient) {
+        const targetSocket = io.sockets.sockets.get(targetClient.socketId);
+        if (targetSocket) {
+          targetSocket.emit('file:received', { ...filePayload, isMine: false });
+        }
+      }
+
+      // Log telemetry for ML
+      try {
+        const ext = require('path').extname(fileName).toLowerCase();
+        await prisma.trafficEvent.create({
+          data: {
+            sourceIp: senderIp,
+            destIp: targetIp,
+            eventType: 'file_transfer',
+            payloadSize: buffer.length,
+            fileExtension: ext,
+            entropy: computeEntropy(fileName),
+            isAnomalous: false
+          }
+        });
+      } catch (e) { /* telemetry is best-effort */ }
+
+      console.log(`[File] ${myDevice.displayName} -> ${targetDevice.displayName}: ${fileName} (${buffer.length} bytes)`);
+    } catch (err) {
+      console.error('file:send error:', err);
+      socket.emit('file:error', { error: err.message });
+    }
+  });
+
+  // ─── GROUP CHAT via Socket.IO ───────────────────────────────────────────
+  socket.on('group:send', async (data) => {
+    const { virtualIp: senderIp, groupId, text } = data || {};
+    if (!senderIp || !groupId || !text) return;
+
+    try {
+      const myDevice = await prisma.device.findUnique({ where: { ip: senderIp } });
+      if (!myDevice) return;
+
+      const member = await prisma.groupMember.findUnique({
+        where: { groupId_deviceId: { groupId, deviceId: myDevice.id } }
+      });
+      if (!member) {
+        socket.emit('group:error', { error: 'Not a member' });
+        return;
+      }
+
+      const msg = await prisma.groupMessage.create({
+        data: {
+          groupId,
+          fromDeviceId: myDevice.id,
+          type: 'chat',
+          text: text.slice(0, 2000)
+        },
+        include: { fromDevice: true }
+      });
+
+      const msgPayload = {
+        id: msg.id,
+        groupId,
+        text: msg.text,
+        type: 'chat',
+        fromDevice: { ip: myDevice.ip, displayName: myDevice.displayName, avatarColor: myDevice.avatarColor },
+        timestamp: msg.timestamp
+      };
+
+      // Send to all group members
+      const members = await prisma.groupMember.findMany({
+        where: { groupId },
+        include: { device: true }
+      });
+
+      for (const m of members) {
+        const client = webClients.get(m.device.ip);
+        if (client) {
+          const memberSocket = io.sockets.sockets.get(client.socketId);
+          if (memberSocket) {
+            memberSocket.emit('group:message', {
+              ...msgPayload,
+              isMine: m.device.ip === senderIp
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.error('group:send error:', err);
+      socket.emit('group:error', { error: err.message });
+    }
+  });
+
+  // ─── PROFILE UPDATE ─────────────────────────────────────────────────────
+  socket.on('profile:update', async (data) => {
+    const { virtualIp, displayName, avatarColor } = data || {};
+    if (!virtualIp) return;
+    try {
+      await prisma.device.update({
+        where: { ip: virtualIp },
+        data: { displayName, avatarColor, lastSeen: new Date() }
+      });
+      // Update in-memory
+      const client = webClients.get(virtualIp);
+      if (client) {
+        client.displayName = displayName;
+        client.avatarColor = avatarColor;
+      }
+      io.emit('device:profile_updated', { ip: virtualIp, displayName, avatarColor });
+    } catch (e) { console.error('Profile update error:', e); }
+  });
+
+  // ─── SIMULATOR TELEMETRY (for virus simulators) ──────────────────────────
+  socket.on('simulator:telemetry', async (data) => {
+    const { sourceId, targetUser, eventType, payloadSize, entropy, attackType } = data || {};
+    if (!sourceId || !targetUser) return;
+
+    try {
+      await prisma.trafficEvent.create({
+        data: {
+          sourceIp: sourceId,
+          destIp: targetUser,
+          eventType: eventType || 'malicious_traffic',
+          payloadSize: payloadSize || 0,
+          entropy: entropy || 0,
+          isAnomalous: true
+        }
+      });
+
+      // Broadcast anomaly alert in real-time
+      io.emit('anomaly:alert', {
+        ip: targetUser,
+        score: Math.min(1.0, (payloadSize || 1000) / 50000),
+        type: attackType || eventType || 'unknown',
+        timestamp: new Date().toISOString()
+      });
+
+      console.log(`[Simulator] Telemetry: ${attackType || eventType} -> ${targetUser} (${payloadSize} bytes)`);
+    } catch (e) {
+      console.error('Simulator telemetry error:', e);
+    }
+  });
+
   // Handle disconnect
   socket.on('disconnect', () => {
-    // Find and remove this socket from webClients
-    for (const [cid, client] of webClients) {
+    for (const [key, client] of webClients) {
       if (client.socketId === socket.id) {
-        webClients.delete(cid);
+        webClients.delete(key);
         io.emit('device:offline', { ip: client.virtualIp });
-        console.log(`[Socket] Client disconnected: ${cid} (${client.displayName})`);
+        console.log(`[Socket] Disconnected: ${client.displayName} (${client.virtualIp})`);
         break;
       }
     }
@@ -652,10 +1084,11 @@ server.listen(PORT, '0.0.0.0', async () => {
   console.log(`║     LAN: http://${getLocalIp()}:${PORT}       ║`);
   console.log(`╚════════════════════════════════════════════╝\n`);
 
-  // Start anomaly bridge (non-critical)
+  // Start anomaly bridge with Socket.IO reference for real-time status
   try {
     const { startAnomalyBridge } = require('./services/anomalyBridge');
-    startAnomalyBridge();
+    // Pass io reference so the bridge can emit ML status directly to clients
+    startAnomalyBridge(io);
   } catch (e) {
     console.log('Anomaly bridge not available (ML features disabled)');
   }

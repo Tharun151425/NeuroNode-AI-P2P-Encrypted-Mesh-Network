@@ -15,7 +15,10 @@ const prisma = new PrismaClient();
 
 // ─── CONFIGURATION ──────────────────────────────────────────────────────────
 
-const ML_SERVER_URL = process.env.ML_SERVER_URL || 'http://localhost:5050';
+// CRITICAL FIX: Use 127.0.0.1 instead of localhost to avoid IPv6 resolution
+// On Windows, Node.js often resolves "localhost" to ::1 (IPv6) while Flask
+// binds to 0.0.0.0 on IPv4 only — causing ECONNREFUSED.
+const ML_SERVER_URL = process.env.ML_SERVER_URL || 'http://127.0.0.1:5050';
 const POLL_INTERVAL_MS = 5000;       // Poll every 5 seconds
 const ANOMALY_THRESHOLD = 0.90;      // Score > 0.90 = quarantine
 const WARNING_THRESHOLD = 0.70;      // Score > 0.70 = warning
@@ -23,7 +26,11 @@ const RULE_BASED_FREQ_THRESHOLD = 20; // >20 msgs/sec = suspicious (fallback)
 
 let mlServerOnline = false;
 let pollTimer = null;
+let healthTimer = null;
 let latestScores = new Map(); // Map<ip, { score, type, timestamp }>
+
+// Reference to Socket.IO (set via init)
+let ioRef = null;
 
 // ─── ML SERVER COMMUNICATION ────────────────────────────────────────────────
 
@@ -37,6 +44,7 @@ function postJSON(url, data) {
             port: urlObj.port,
             path: urlObj.pathname,
             method: 'POST',
+            family: 4, // Force IPv4
             headers: {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(payload)
@@ -75,6 +83,7 @@ function getJSON(url) {
             port: urlObj.port,
             path: urlObj.pathname,
             method: 'GET',
+            family: 4, // Force IPv4
             timeout: 2000
         };
 
@@ -110,12 +119,26 @@ async function checkMLHealth() {
         if (wasOffline && mlServerOnline) {
             console.log('🧠 ML Inference Server is ONLINE — using neural network predictions');
         }
+        // Emit status update to all connected clients via Socket.IO
+        if (ioRef) {
+            ioRef.emit('anomaly:status', {
+                mlOnline: mlServerOnline,
+                detectionMode: mlServerOnline ? 'neural_network' : 'rule_based'
+            });
+        }
         return mlServerOnline;
     } catch {
         if (mlServerOnline) {
             console.log('🧠 ML Inference Server went offline — falling back to rule-based detection');
         }
         mlServerOnline = false;
+        // Emit offline status
+        if (ioRef) {
+            ioRef.emit('anomaly:status', {
+                mlOnline: false,
+                detectionMode: 'rule_based'
+            });
+        }
         return false;
     }
 }
@@ -196,14 +219,21 @@ async function pollForAnomalies() {
                 console.log(`🚨 ANOMALY DETECTED: ${ip} (score: ${score}, type: ${type})`);
                 await handleQuarantine(ip, score, type);
             } else if (score >= WARNING_THRESHOLD) {
+                if (ioRef) {
+                    ioRef.emit('anomaly:warning', { ip, score, type });
+                }
                 tcpManager.tcpEvents.emit('anomaly:warning', { ip, score, type });
             }
         }
 
         // Emit scores for frontend consumption
-        tcpManager.tcpEvents.emit('anomaly:scores', Array.from(latestScores.entries()).map(
+        const scoresArray = Array.from(latestScores.entries()).map(
             ([ip, data]) => ({ ip, ...data })
-        ));
+        );
+        if (ioRef) {
+            ioRef.emit('anomaly:scores', scoresArray);
+        }
+        tcpManager.tcpEvents.emit('anomaly:scores', scoresArray);
 
     } catch (err) {
         // Don't crash the polling loop
@@ -235,14 +265,19 @@ async function handleQuarantine(ip, score, type) {
     // Disconnect the peer
     tcpManager.disconnect(ip);
 
-    // Emit quarantine alert
-    tcpManager.tcpEvents.emit('quarantine:alert', {
+    const alertPayload = {
         ip,
         score,
         type,
         reason: `Anomaly detected: ${type || 'unknown'} (score: ${score})`,
         timestamp: new Date().toISOString()
-    });
+    };
+
+    // Emit quarantine alert via Socket.IO
+    if (ioRef) {
+        ioRef.emit('quarantine:alert', alertPayload);
+    }
+    tcpManager.tcpEvents.emit('quarantine:alert', alertPayload);
 
     console.log(`🔒 Node ${ip} has been QUARANTINED (${type}, score: ${score})`);
 }
@@ -267,7 +302,11 @@ async function handleAppeal(ip) {
     // Remove from blocklist so they can reconnect
     tcpManager.unblock(ip);
 
-    tcpManager.tcpEvents.emit('quarantine:lifted', { ip, timestamp: new Date().toISOString() });
+    const liftedPayload = { ip, timestamp: new Date().toISOString() };
+    if (ioRef) {
+        ioRef.emit('quarantine:lifted', liftedPayload);
+    }
+    tcpManager.tcpEvents.emit('quarantine:lifted', liftedPayload);
     console.log(`✅ Quarantine lifted for ${ip} (appeal accepted)`);
 
     return { success: true, ip };
@@ -275,14 +314,17 @@ async function handleAppeal(ip) {
 
 // ─── START / STOP ───────────────────────────────────────────────────────────
 
-function startAnomalyBridge() {
+function startAnomalyBridge(io) {
+    // Store Socket.IO reference for emitting events
+    if (io) ioRef = io;
+
     console.log('🧠 Anomaly Bridge started (polling every 5s)');
 
     // Initial health check
     checkMLHealth();
 
-    // Periodic health check (every 30s)
-    setInterval(checkMLHealth, 30000);
+    // Periodic health check (every 15s — more frequent for faster detection)
+    healthTimer = setInterval(checkMLHealth, 15000);
 
     // Main polling loop
     pollTimer = setInterval(pollForAnomalies, POLL_INTERVAL_MS);
@@ -292,6 +334,10 @@ function stopAnomalyBridge() {
     if (pollTimer) {
         clearInterval(pollTimer);
         pollTimer = null;
+    }
+    if (healthTimer) {
+        clearInterval(healthTimer);
+        healthTimer = null;
     }
 }
 

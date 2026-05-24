@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getChatHistory } from '../services/api';
+import { getChatHistory, getVirtualIp } from '../services/api';
 import { useSocket } from './useSocket';
-import { getClientId } from '../services/api';
 
 export const useChat = (activeIp) => {
   const [messages, setMessages] = useState([]);
@@ -22,7 +21,24 @@ export const useChat = (activeIp) => {
       try {
         const history = await getChatHistory(activeIp);
         if (isMounted) {
-          setMessages(Array.isArray(history) ? history : []);
+          // Process history: file-type messages need their content parsed
+          const processed = (Array.isArray(history) ? history : []).map(m => {
+            if (m.type === 'file' && m.text) {
+              try {
+                const fileData = JSON.parse(m.text);
+                return {
+                  ...m,
+                  content: m.text,
+                  downloadUrl: fileData.downloadUrl,
+                  fileSize: fileData.size
+                };
+              } catch {
+                return m;
+              }
+            }
+            return m;
+          });
+          setMessages(processed);
         }
       } catch (err) {
         console.error('Error loading chat history:', err);
@@ -74,23 +90,52 @@ export const useChat = (activeIp) => {
       setMessages(prev => prev.filter(m => m.id !== id));
     };
 
+    const handleFileReceived = (fileMsg) => {
+      if (fileMsg.senderIp === activeIp || fileMsg.isMine) {
+        const fileContent = JSON.stringify({
+          filename: fileMsg.fileName,
+          size: fileMsg.fileSize,
+          downloadUrl: fileMsg.downloadUrl,
+          status: 'completed'
+        });
+        const msg = {
+          id: fileMsg.id || `file-${Date.now()}`,
+          text: fileContent,
+          type: 'file',
+          content: fileContent,
+          timestamp: fileMsg.timestamp || new Date().toISOString(),
+          senderIp: fileMsg.senderIp,
+          senderName: fileMsg.senderName,
+          isMine: fileMsg.isMine || false,
+          downloadUrl: fileMsg.downloadUrl,
+          fileSize: fileMsg.fileSize
+        };
+        setMessages(prev => {
+          if (prev.find(m => m.id === msg.id)) return prev;
+          return [...prev, msg].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+        });
+      }
+    };
+
     socket.on('chat:message', handleChatMessage);
     socket.on('chat:edited', handleChatEdited);
     socket.on('chat:deleted', handleChatDeleted);
+    socket.on('file:received', handleFileReceived);
 
     return () => {
       socket.off('chat:message', handleChatMessage);
       socket.off('chat:edited', handleChatEdited);
       socket.off('chat:deleted', handleChatDeleted);
+      socket.off('file:received', handleFileReceived);
     };
   }, [socket, activeIp]);
 
-  // Send message via Socket.IO (not HTTP)
+  // Send message via Socket.IO (uses virtualIp, not UUID)
   const sendMessage = useCallback(async (text, options = {}) => {
     if (!activeIp || !text.trim() || !socket) return;
-    const clientId = getClientId();
+    const virtualIp = getVirtualIp();
     socket.emit('chat:send', {
-      clientId,
+      virtualIp,
       targetIp: activeIp,
       text: text.trim(),
       type: options.type || 'chat',
@@ -101,9 +146,9 @@ export const useChat = (activeIp) => {
 
   const sendClipboardData = useCallback(async (text) => {
     if (!activeIp || !text || !socket) return;
-    const clientId = getClientId();
+    const virtualIp = getVirtualIp();
     socket.emit('chat:send', {
-      clientId,
+      virtualIp,
       targetIp: activeIp,
       text,
       type: 'clipboard'
