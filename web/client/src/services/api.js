@@ -118,6 +118,7 @@ export const searchUsers = (query) =>
 
 // ─── Network ─────────────────────────────────────────────────────────────────
 export const getNetworkEdges = () => api.get('/network/edges').then(r => r.data).catch(() => []);
+export const getBlastRadius = (ip) => api.get(`/network/blast-radius/${ip}`).then(r => r.data).catch(() => ({ atRiskIps: [] }));
 
 // ─── Anomaly / Quarantine ────────────────────────────────────────────────────
 export const getAnomalyScores = () => api.get('/anomaly/scores').then(r => r.data).catch(() => []);

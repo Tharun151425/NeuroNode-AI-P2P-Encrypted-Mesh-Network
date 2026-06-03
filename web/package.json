@@ -6,6 +6,9 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node server/index.js",
+    "start:rulebased": "node server/index.js --detection-mode=rulebased",
+    "start:mlbased": "node server/index.js --detection-mode=mlbased",
+    "start:noanomaly": "node server/index.js --detection-mode=disabled",
     "dev": "nodemon server/index.js"
   },
   "keywords": [],

@@ -355,3 +355,121 @@
 .admin-error {
   color: #ef4444;
 }
+
+/* ML Status Bar */
+.ml-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 10px 20px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  font-size: 0.8rem;
+}
+.ml-status-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+.ml-status-item strong { color: var(--text-primary); }
+.ml-status-item.warning { color: #f59e0b; }
+.ml-status-item.warning strong { color: #f59e0b; }
+.status-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.status-dot-sm.online { background: #22c55e; }
+.status-dot-sm.offline { background: #ef4444; }
+
+/* Threat Reports */
+.threat-reports-section { border: 1px solid rgba(239, 68, 68, 0.15); }
+.threat-report-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.05);
+  border-left: 3px solid #ef4444;
+  margin-bottom: 10px;
+}
+.threat-report-card:last-child { margin-bottom: 0; }
+.threat-report-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.threat-ip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #fca5a5;
+  font-weight: 600;
+}
+.threat-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.threat-type-badge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+}
+.threat-type-badge.worm { background: rgba(139, 92, 246, 0.15); color: #8b5cf6; }
+.threat-type-badge.ddos { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+.threat-type-badge.exfiltration { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+.threat-type-badge.apt_stealth { background: rgba(236, 72, 153, 0.15); color: #ec4899; }
+.threat-score {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #ef4444;
+}
+.threat-report-body {
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: #d1d5db;
+  margin: 0 0 8px 0;
+}
+.threat-report-footer {
+  font-size: 0.7rem;
+}
+.no-threats {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 20px;
+}
+
+/* Inline Anomaly Score Bars */
+.inline-score-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 140px;
+}
+.inline-score-bar > div {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255,255,255,0.06);
+  position: relative;
+  overflow: hidden;
+}
+.inline-score-fill {
+  height: 100%;
+  border-radius: 3px;
+}
+.inline-score-bar span {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.warning-row { background: rgba(245, 158, 11, 0.05) !important; }
+.text-warning-subtle { color: #f59e0b; }
+.text-danger { color: #ef4444; }

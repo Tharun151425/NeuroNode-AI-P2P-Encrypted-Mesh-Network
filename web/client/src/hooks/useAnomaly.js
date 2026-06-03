@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getAnomalyScores, getAnomalyStatus } from '../services/api';
+import { getAnomalyScores, getAnomalyStatus, getBlastRadius } from '../services/api';
 import { useSocket } from './useSocket';
 
 export const useAnomaly = () => {
@@ -8,6 +8,8 @@ export const useAnomaly = () => {
   const [detectionMode, setDetectionMode] = useState('rule_based');
   const [quarantineAlerts, setQuarantineAlerts] = useState([]);
   const [warnings, setWarnings] = useState([]);
+  const [threatReports, setThreatReports] = useState([]); // xAI threat reports
+  const [atRiskIps, setAtRiskIps] = useState(new Set()); // Blast radius IPs
   const { socket } = useSocket();
 
   // Fetch status on mount
@@ -22,16 +24,14 @@ export const useAnomaly = () => {
       }
     };
     fetchStatus();
-    // Poll less frequently since we now get real-time updates via socket
     const interval = setInterval(fetchStatus, 60000);
     return () => clearInterval(interval);
   }, []);
 
-  // Socket events — including real-time ML status updates
+  // Socket events
   useEffect(() => {
     if (!socket) return;
 
-    // Real-time ML status from anomalyBridge (fires every 15s or on change)
     const handleAnomalyStatus = (data) => {
       if (data && typeof data.mlOnline === 'boolean') {
         setMlOnline(data.mlOnline);
@@ -45,16 +45,39 @@ export const useAnomaly = () => {
       }
     };
 
-    const handleQuarantineAlert = (alert) => {
+    const handleQuarantineAlert = async (alert) => {
       setQuarantineAlerts(prev => [...prev, alert]);
-      // Auto-dismiss after 30 seconds
+
+      // Fetch blast radius for quarantined IP
+      if (alert.ip) {
+        try {
+          const result = await getBlastRadius(alert.ip);
+          if (result.atRiskIps && result.atRiskIps.length > 0) {
+            setAtRiskIps(prev => {
+              const next = new Set(prev);
+              result.atRiskIps.forEach(ip => next.add(ip));
+              return next;
+            });
+          }
+        } catch (e) {
+          console.error('Failed to fetch blast radius:', e);
+        }
+      }
+
+      // Auto-dismiss after 60 seconds
       setTimeout(() => {
         setQuarantineAlerts(prev => prev.filter(a => a.timestamp !== alert.timestamp));
-      }, 30000);
+      }, 60000);
     };
 
     const handleQuarantineLifted = ({ ip }) => {
       setQuarantineAlerts(prev => prev.filter(a => a.ip !== ip));
+      // Remove from at-risk set
+      setAtRiskIps(prev => {
+        const next = new Set(prev);
+        next.delete(ip);
+        return next;
+      });
     };
 
     const handleWarning = (warning) => {
@@ -65,11 +88,21 @@ export const useAnomaly = () => {
       });
     };
 
+    const handleThreatReport = (report) => {
+      setThreatReports(prev => {
+        // Replace if same IP, else append
+        const exists = prev.find(r => r.ip === report.ip);
+        if (exists) return prev.map(r => r.ip === report.ip ? report : r);
+        return [...prev, report];
+      });
+    };
+
     socket.on('anomaly:status', handleAnomalyStatus);
     socket.on('anomaly:scores', handleScores);
     socket.on('quarantine:alert', handleQuarantineAlert);
     socket.on('quarantine:lifted', handleQuarantineLifted);
     socket.on('anomaly:warning', handleWarning);
+    socket.on('anomaly:threat_report', handleThreatReport);
 
     return () => {
       socket.off('anomaly:status', handleAnomalyStatus);
@@ -77,6 +110,7 @@ export const useAnomaly = () => {
       socket.off('quarantine:alert', handleQuarantineAlert);
       socket.off('quarantine:lifted', handleQuarantineLifted);
       socket.off('anomaly:warning', handleWarning);
+      socket.off('anomaly:threat_report', handleThreatReport);
     };
   }, [socket]);
 
@@ -89,6 +123,15 @@ export const useAnomaly = () => {
     return quarantineAlerts.some(a => a.ip === ip);
   }, [quarantineAlerts]);
 
+  const isAtRisk = useCallback((ip) => {
+    return atRiskIps.has(ip);
+  }, [atRiskIps]);
+
+  const getReportForIp = useCallback((ip) => {
+    const report = threatReports.find(r => r.ip === ip);
+    return report || null;
+  }, [threatReports]);
+
   const dismissAlert = useCallback((timestamp) => {
     setQuarantineAlerts(prev => prev.filter(a => a.timestamp !== timestamp));
   }, []);
@@ -99,8 +142,12 @@ export const useAnomaly = () => {
     detectionMode,
     quarantineAlerts,
     warnings,
+    threatReports,
+    atRiskIps,
     getScoreForIp,
     isQuarantined,
+    isAtRisk,
+    getReportForIp,
     dismissAlert
   };
 };

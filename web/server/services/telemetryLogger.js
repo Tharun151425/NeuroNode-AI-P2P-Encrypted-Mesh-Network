@@ -281,6 +281,21 @@ async function getTrafficSnapshot(windowMs = 30000) {
         }
     }
 
+    // Collect raw events per node for advanced ML features
+    const nodeRawEvents = new Map();
+    for (const evt of events) {
+        if (!nodeRawEvents.has(evt.sourceIp)) {
+            nodeRawEvents.set(evt.sourceIp, []);
+        }
+        nodeRawEvents.get(evt.sourceIp).push({
+            eventType: evt.eventType,
+            payloadSize: evt.payloadSize,
+            entropy: evt.entropy,
+            fileExtension: evt.fileExtension,
+            timestamp: evt.timestamp.toISOString ? evt.timestamp.toISOString() : evt.timestamp
+        });
+    }
+
     // Finalize node features
     const nodes = Array.from(nodeFeatures.values()).map(n => ({
         ip: n.ip,
@@ -293,7 +308,8 @@ async function getTrafficSnapshot(windowMs = 30000) {
             n.avgEntropy.length > 0 ? n.avgEntropy.reduce((a, b) => a + b) / n.avgEntropy.length : 0,
             n.fileTransfers,
             n.failedConnections
-        ]
+        ],
+        raw_events: nodeRawEvents.get(n.ip) || []
     }));
 
     // Finalize edge features

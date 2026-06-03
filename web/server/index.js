@@ -584,6 +584,48 @@ app.get('/api/network/edges', async (req, res) => {
   }
 });
 
+// ─── BLAST RADIUS (who did a quarantined user talk to?) ─────────────────────
+
+app.get('/api/network/blast-radius/:ip', async (req, res) => {
+  const targetIp = req.params.ip;
+  const windowMs = parseInt(req.query.window) || 300000; // Default: last 5 minutes
+  const since = new Date(Date.now() - windowMs);
+
+  try {
+    // Find all IPs that communicated with the target in the window
+    const events = await prisma.trafficEvent.findMany({
+      where: {
+        timestamp: { gte: since },
+        OR: [
+          { sourceIp: targetIp, destIp: { not: null } },
+          { destIp: targetIp, sourceIp: { not: null } }
+        ]
+      },
+      select: { sourceIp: true, destIp: true, eventType: true, timestamp: true }
+    });
+
+    const contactedIps = new Set();
+    for (const evt of events) {
+      if (evt.sourceIp === targetIp && evt.destIp && evt.destIp !== targetIp) {
+        contactedIps.add(evt.destIp);
+      }
+      if (evt.destIp === targetIp && evt.sourceIp && evt.sourceIp !== targetIp) {
+        contactedIps.add(evt.sourceIp);
+      }
+    }
+
+    res.json({
+      quarantinedIp: targetIp,
+      atRiskIps: Array.from(contactedIps),
+      windowMs,
+      eventCount: events.length
+    });
+  } catch (err) {
+    console.error('Blast radius error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ─── GROUP MANAGEMENT (rename, kick) ────────────────────────────────────────
 
 // Rename group (admin only)
@@ -721,10 +763,20 @@ app.get('{*path}', (req, res) => {
 io.on('connection', (socket) => {
   console.log(`[Socket] New connection: ${socket.id}`);
 
+  // PHANTOM NODE FIX: Simulator bot prefixes that must NEVER appear as real clients
+  const SIMULATOR_PREFIXES = ['worm-sim', 'ddos-worker', 'stealth-sim', 'sim-'];
+  const isSimulatorIp = (ip) => SIMULATOR_PREFIXES.some(p => ip && ip.startsWith(p));
+
   // Client registers with its virtualIp
   socket.on('register', async (data) => {
     const { virtualIp, displayName, avatarColor } = data || {};
     if (!virtualIp) return;
+
+    // Block simulator bots from registering as visible clients (phantom nodes)
+    if (isSimulatorIp(virtualIp)) {
+      console.log(`[Socket] Blocked phantom registration: ${virtualIp}`);
+      return; // Don't add to webClients, don't broadcast, don't create Device
+    }
 
     webClients.set(virtualIp, {
       socketId: socket.id,
@@ -1006,31 +1058,33 @@ io.on('connection', (socket) => {
   });
 
   // ─── SIMULATOR TELEMETRY (for virus simulators) ──────────────────────────
+  // ATTACK SPOOFING: sourceIp is written as targetUser so the ML engine sees
+  // the TARGET as generating malicious traffic. The simulator bot itself is invisible.
   socket.on('simulator:telemetry', async (data) => {
     const { sourceId, targetUser, eventType, payloadSize, entropy, attackType } = data || {};
     if (!sourceId || !targetUser) return;
 
+    // Extract file extension from metadata if present
+    const metadata = data.metadata || {};
+    const fileExt = metadata.extension ? `.${metadata.extension}` : 
+                    metadata.filename ? require('path').extname(metadata.filename).toLowerCase() : null;
+
     try {
+      // SPOOF: Write sourceIp as the TARGET user — the attack appears to originate from them
       await prisma.trafficEvent.create({
         data: {
-          sourceIp: sourceId,
-          destIp: targetUser,
+          sourceIp: targetUser,        // SPOOFED: target appears as source
+          destIp: targetUser,           // Self-referential (anomalous pattern)
           eventType: eventType || 'malicious_traffic',
           payloadSize: payloadSize || 0,
           entropy: entropy || 0,
-          isAnomalous: true
+          fileExtension: fileExt,
+          isAnomalous: true,
+          anomalyType: attackType || null
         }
       });
 
-      // Broadcast anomaly alert in real-time
-      io.emit('anomaly:alert', {
-        ip: targetUser,
-        score: Math.min(1.0, (payloadSize || 1000) / 50000),
-        type: attackType || eventType || 'unknown',
-        timestamp: new Date().toISOString()
-      });
-
-      console.log(`[Simulator] Telemetry: ${attackType || eventType} -> ${targetUser} (${payloadSize} bytes)`);
+      console.log(`[Simulator] Spoofed telemetry as ${targetUser}: ${attackType || eventType} (${payloadSize} bytes)`);
     } catch (e) {
       console.error('Simulator telemetry error:', e);
     }
@@ -1075,22 +1129,35 @@ setInterval(async () => {
 
 // ─── START ──────────────────────────────────────────────────────────────────
 
+// Parse CLI flags: --detection-mode=rulebased|mlbased|disabled
+const cliArgs = process.argv.slice(2);
+let detectionMode = 'auto'; // default: auto (use ML if online, else rules)
+for (const arg of cliArgs) {
+  if (arg.startsWith('--detection-mode=')) {
+    detectionMode = arg.split('=')[1];
+  }
+}
+
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, '0.0.0.0', async () => {
   await getSelfDevice();
   console.log(`\n╔════════════════════════════════════════════╗`);
-  console.log(`║     NeuroNode Server v2.0                  ║`);
+  console.log(`║     NeuroNode Server v3.0                  ║`);
   console.log(`║     http://localhost:${PORT}                  ║`);
   console.log(`║     LAN: http://${getLocalIp()}:${PORT}       ║`);
+  console.log(`║     Detection: ${detectionMode.padEnd(28)}║`);
   console.log(`╚════════════════════════════════════════════╝\n`);
 
-  // Start anomaly bridge with Socket.IO reference for real-time status
-  try {
-    const { startAnomalyBridge } = require('./services/anomalyBridge');
-    // Pass io reference so the bridge can emit ML status directly to clients
-    startAnomalyBridge(io);
-  } catch (e) {
-    console.log('Anomaly bridge not available (ML features disabled)');
+  // Start anomaly bridge unless explicitly disabled
+  if (detectionMode !== 'disabled') {
+    try {
+      const { startAnomalyBridge } = require('./services/anomalyBridge');
+      startAnomalyBridge(io, { detectionMode });
+    } catch (e) {
+      console.log('Anomaly bridge not available (ML features disabled)');
+    }
+  } else {
+    console.log('⚠️  Anomaly detection DISABLED via --detection-mode=disabled');
   }
 });
 

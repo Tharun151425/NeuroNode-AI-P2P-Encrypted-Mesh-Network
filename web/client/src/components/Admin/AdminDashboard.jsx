@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getAdminStats, getAdminTraffic } from '../../services/api';
+import { useAnomaly } from '../../hooks/useAnomaly';
 import {
   BarChart3, Users, MessageSquare, FileText, Shield,
-  AlertTriangle, Clock, Wifi, Server, Activity, RefreshCw
+  AlertTriangle, Clock, Wifi, Server, Activity, RefreshCw,
+  Brain, Zap, Lock, Eye
 } from 'lucide-react';
 import './AdminDashboard.css';
 
@@ -15,6 +17,8 @@ export const AdminDashboard = () => {
   const [error, setError] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const intervalRef = useRef(null);
+
+  const { scores, mlOnline, detectionMode, quarantineAlerts, threatReports, atRiskIps } = useAnomaly();
 
   const fetchData = async () => {
     try {
@@ -49,6 +53,8 @@ export const AdminDashboard = () => {
   const anomalyRate = trafficSummary.total > 0
     ? ((trafficSummary.anomalous / trafficSummary.total) * 100).toFixed(1) : '0.0';
 
+  const atRiskCount = atRiskIps instanceof Set ? atRiskIps.size : 0;
+
   return (
     <div className="admin-dashboard scrollbar-hide">
       {/* Header */}
@@ -74,6 +80,33 @@ export const AdminDashboard = () => {
         </div>
       </div>
 
+      {/* ML Engine Status Bar */}
+      <div className="ml-status-bar glass-panel">
+        <div className="ml-status-item">
+          <Brain size={16} />
+          <span>Engine: <strong>{mlOnline ? 'Isolation Forest + ST-GNN' : detectionMode === 'rule_based' ? 'Rule-Based Fallback' : detectionMode}</strong></span>
+          <span className={`status-dot-sm ${mlOnline ? 'online' : 'offline'}`} />
+        </div>
+        <div className="ml-status-item">
+          <Eye size={16} />
+          <span>Monitoring: <strong>{scores.length} nodes</strong></span>
+        </div>
+        <div className="ml-status-item">
+          <Zap size={16} />
+          <span>Flagged: <strong>{scores.filter(s => s.score > 0.5).length}</strong></span>
+        </div>
+        <div className="ml-status-item">
+          <Lock size={16} />
+          <span>Quarantined: <strong>{quarantineAlerts.length}</strong></span>
+        </div>
+        {atRiskCount > 0 && (
+          <div className="ml-status-item warning">
+            <AlertTriangle size={16} />
+            <span>At Risk: <strong>{atRiskCount}</strong></span>
+          </div>
+        )}
+      </div>
+
       {/* Overview Cards */}
       <div className="admin-cards">
         <StatCard icon={<Users />} label="Total Devices" value={overview.totalDevices} accent="#00F0FF" />
@@ -84,9 +117,100 @@ export const AdminDashboard = () => {
         <StatCard icon={<AlertTriangle />} label="Quarantined" value={overview.quarantined} accent={overview.quarantined > 0 ? '#ef4444' : '#22c55e'} />
       </div>
 
+      {/* xAI Threat Intelligence Reports */}
+      {(threatReports.length > 0 || quarantineAlerts.length > 0) && (
+        <div className="admin-chart-card glass-panel threat-reports-section">
+          <h3><Brain size={16} /> xAI Threat Intelligence Reports</h3>
+          {quarantineAlerts.length > 0 ? quarantineAlerts.map((alert, i) => (
+            <div key={i} className="threat-report-card">
+              <div className="threat-report-header">
+                <div className="threat-ip">
+                  <Lock size={14} />
+                  <span className="text-mono">{alert.ip}</span>
+                </div>
+                <div className="threat-meta">
+                  <span className={`threat-type-badge ${alert.type || 'unknown'}`}>
+                    {alert.type || 'unknown'}
+                  </span>
+                  <span className="threat-score">
+                    {(alert.score * 100).toFixed(0)}%
+                  </span>
+                </div>
+              </div>
+              {alert.threatReport && (
+                <p className="threat-report-body">{alert.threatReport}</p>
+              )}
+              <div className="threat-report-footer">
+                <span className="text-muted">{new Date(alert.timestamp).toLocaleString()}</span>
+              </div>
+            </div>
+          )) : threatReports.map((report, i) => (
+            <div key={i} className="threat-report-card">
+              <div className="threat-report-header">
+                <div className="threat-ip">
+                  <AlertTriangle size={14} />
+                  <span className="text-mono">{report.ip}</span>
+                </div>
+                <div className="threat-meta">
+                  <span className={`threat-type-badge ${report.type || 'unknown'}`}>
+                    {report.type || 'unknown'}
+                  </span>
+                  <span className="threat-score">
+                    {((report.score || 0) * 100).toFixed(0)}%
+                  </span>
+                </div>
+              </div>
+              <p className="threat-report-body">{report.report}</p>
+              <div className="threat-report-footer">
+                <span className="text-muted">{report.timestamp ? new Date(report.timestamp).toLocaleString() : ''}</span>
+              </div>
+            </div>
+          ))}
+          {quarantineAlerts.length === 0 && threatReports.length === 0 && (
+            <p className="no-threats">No active threats detected. All nodes operating normally.</p>
+          )}
+        </div>
+      )}
+
+      {/* Anomaly Scores Table */}
+      {scores.length > 0 && (
+        <div className="admin-chart-card glass-panel">
+          <h3><Zap size={16} /> Real-Time Anomaly Scores</h3>
+          <div className="user-table-wrapper scrollbar-hide">
+            <table className="user-table">
+              <thead>
+                <tr>
+                  <th>IP</th>
+                  <th>Score</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scores.filter(s => s.score > 0.1).sort((a, b) => b.score - a.score).map((s, i) => (
+                  <tr key={i} className={s.score > 0.9 ? 'quarantined-row' : s.score > 0.7 ? 'warning-row' : ''}>
+                    <td className="text-mono">{s.ip}</td>
+                    <td>
+                      <div className="inline-score-bar">
+                        <div className="inline-score-fill" style={{
+                          width: `${s.score * 100}%`,
+                          background: s.score > 0.7 ? '#ef4444' : s.score > 0.3 ? '#f59e0b' : '#22c55e'
+                        }} />
+                        <span>{(s.score * 100).toFixed(1)}%</span>
+                      </div>
+                    </td>
+                    <td><span className={`event-type-badge ${s.type || ''}`}>{s.type || 'normal'}</span></td>
+                    <td>{s.score > 0.9 ? '🔒 Quarantined' : s.score > 0.7 ? '⚠ Suspicious' : '● Normal'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Charts Row */}
       <div className="admin-charts-row">
-        {/* Hourly Distribution */}
         <div className="admin-chart-card glass-panel">
           <h3><Clock size={16} /> Message Activity (24h)</h3>
           <div className="hourly-chart">
@@ -105,7 +229,6 @@ export const AdminDashboard = () => {
           </div>
         </div>
 
-        {/* Message Type Breakdown */}
         <div className="admin-chart-card glass-panel">
           <h3><BarChart3 size={16} /> Message Types</h3>
           <div className="type-breakdown">
@@ -173,7 +296,7 @@ export const AdminDashboard = () => {
         <div className="traffic-log scrollbar-hide">
           {traffic.length === 0 ? (
             <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '20px' }}>
-              No traffic events recorded. Traffic is logged when messages are sent between peers.
+              No traffic events recorded.
             </p>
           ) : (
             <table className="traffic-table">
@@ -184,6 +307,7 @@ export const AdminDashboard = () => {
                   <th>Dest</th>
                   <th>Type</th>
                   <th>Size</th>
+                  <th>Entropy</th>
                   <th>Anomaly</th>
                 </tr>
               </thead>
@@ -195,7 +319,10 @@ export const AdminDashboard = () => {
                     <td className="text-mono">{evt.destIp || '-'}</td>
                     <td><span className={`event-type-badge ${evt.eventType}`}>{evt.eventType}</span></td>
                     <td>{evt.payloadSize ? formatBytes(evt.payloadSize) : '-'}</td>
-                    <td>{evt.isAnomalous ? <span className="anomaly-flag">!! {evt.anomalyType || 'anomaly'}</span> : <span className="text-muted">-</span>}</td>
+                    <td className={evt.entropy > 7 ? 'text-danger' : evt.entropy > 5 ? 'text-warning-subtle' : 'text-muted'}>
+                      {evt.entropy != null ? evt.entropy.toFixed(2) : '-'}
+                    </td>
+                    <td>{evt.isAnomalous ? <span className="anomaly-flag">⚠ {evt.anomalyType || 'anomaly'}</span> : <span className="text-muted">-</span>}</td>
                   </tr>
                 ))}
               </tbody>

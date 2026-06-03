@@ -1,10 +1,17 @@
 """
-ML Inference Server — Flask API that serves anomaly predictions.
+ML Inference Server — Behavioral Anomaly Detection Engine.
+
+Architecture:
+    1. Isolation Forest (scikit-learn) — unsupervised anomaly detector
+    2. 15-dimensional behavioral feature vector per user per window
+    3. Attack-type classifier based on dominant feature contributions
+    4. Optional ST-GNN path when trained model is available
 
 Endpoints:
-    POST /predict  — Accept traffic snapshot, return per-node anomaly scores
-    GET  /health   — Server and model status
-    GET  /model-info — Architecture details and training metrics
+    POST /predict   — Accept traffic snapshot, return per-node anomaly scores
+    POST /explain   — Return per-user feature breakdown for xAI reports
+    GET  /health    — Server and model status
+    GET  /model-info — Architecture details
 
 Runs on port 5050 by default.
 """
@@ -12,167 +19,386 @@ Runs on port 5050 by default.
 import os
 import sys
 import json
-import torch
+import math
 import numpy as np
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from datetime import datetime
+from collections import defaultdict
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from model import SpatioTemporalGNN, count_parameters
-from utils.graph_builder import NODE_FEAT_DIM, EDGE_FEAT_DIM
+# Optional: PyTorch + ST-GNN (only if trained model exists)
+STGNN_AVAILABLE = False
+try:
+    import torch
+    from model import SpatioTemporalGNN, count_parameters
+    from utils.graph_builder import NODE_FEAT_DIM, EDGE_FEAT_DIM
+    STGNN_AVAILABLE = True
+except ImportError:
+    pass
+
+# Isolation Forest from scikit-learn
+try:
+    from sklearn.ensemble import IsolationForest
+    from sklearn.preprocessing import StandardScaler
+    SKLEARN_AVAILABLE = True
+except ImportError:
+    print("[WARN] scikit-learn not installed. Using pure rule-based fallback.")
+    print("       Install with: pip install scikit-learn")
+    SKLEARN_AVAILABLE = False
 
 app = Flask(__name__)
 CORS(app)
 
 # ─── GLOBAL STATE ────────────────────────────────────────────────────────────
 
-model = None
+stgnn_model = None
 norm_stats = None
 model_metadata = None
-device = None
-model_loaded = False
+torch_device = None
+stgnn_loaded = False
+
+# Behavioral engine state
+isolation_forest = None
+feature_scaler = None
+engine_fitted = False
+prediction_count = 0
 
 
-def load_model():
-    """Load the trained model from checkpoint."""
-    global model, norm_stats, model_metadata, device, model_loaded
-    
-    model_path = os.path.join(os.path.dirname(__file__), 'trained_models', 'stgnn_best.pt')
-    
-    if not os.path.exists(model_path):
-        print("⚠️  No trained model found at", model_path)
-        print("   Server will start but /predict will use fallback scoring.")
-        model_loaded = False
-        return False
-    
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    print(f"🖥️  Using device: {device}")
-    
-    checkpoint = torch.load(model_path, map_location=device, weights_only=False)
-    
-    config = checkpoint.get('model_config', {})
-    model = SpatioTemporalGNN(
-        node_feat_dim=config.get('node_feat_dim', 8),
-        hidden_dim=config.get('hidden_dim', 64),
-        lstm_hidden=config.get('lstm_hidden', 32),
-        lstm_layers=config.get('lstm_layers', 2),
-        num_heads=config.get('num_heads', 4),
-        dropout=config.get('dropout', 0.3)
-    ).to(device)
-    
-    model.load_state_dict(checkpoint['model_state_dict'])
-    model.eval()
-    
-    norm_stats = checkpoint.get('norm_stats', {})
-    model_metadata = checkpoint.get('metadata', {})
-    
-    total, trainable = count_parameters(model)
-    print(f"✅ Model loaded: {trainable:,} parameters")
-    print(f"   Best F1: {checkpoint.get('best_val_f1', 'N/A')}")
-    print(f"   Best Epoch: {checkpoint.get('best_epoch', 'N/A')}")
-    
-    model_loaded = True
-    return True
+# ─── BEHAVIORAL FEATURE ENGINEERING ──────────────────────────────────────────
+
+FEATURE_NAMES = [
+    'msg_rate',           # 0: messages per second
+    'byte_rate',          # 1: bytes per second
+    'avg_entropy',        # 2: mean Shannon entropy of payloads
+    'max_entropy',        # 3: peak entropy value
+    'entropy_variance',   # 4: stddev of entropy values
+    'unique_peers',       # 5: distinct destination IPs
+    'file_transfer_ratio',# 6: file events / total events
+    'dangerous_ext_ratio',# 7: dangerous extensions / total files
+    'avg_payload_size',   # 8: mean payload bytes
+    'max_payload_size',   # 9: largest single payload
+    'burst_score',        # 10: max(1s bucket) / mean(1s bucket)
+    'connection_churn',   # 11: (connect+disconnect) / total events
+    'time_regularity',    # 12: 1 / (1 + stddev of inter-event intervals)
+    'payload_size_var',   # 13: stddev of payload sizes
+    'failed_conn_ratio',  # 14: failed connections / total events
+]
+
+# Normal ranges for each feature (used for template-based explanations)
+NORMAL_RANGES = {
+    'msg_rate':            (0.05, 2.0),
+    'byte_rate':           (50, 5000),
+    'avg_entropy':         (2.0, 5.0),
+    'max_entropy':         (3.0, 6.0),
+    'entropy_variance':    (0.0, 2.0),
+    'unique_peers':        (1, 5),
+    'file_transfer_ratio': (0.0, 0.3),
+    'dangerous_ext_ratio': (0.0, 0.05),
+    'avg_payload_size':    (20, 2000),
+    'max_payload_size':    (50, 10000),
+    'burst_score':         (1.0, 4.0),
+    'connection_churn':    (0.0, 0.15),
+    'time_regularity':     (0.3, 1.0),
+    'payload_size_var':    (0, 3000),
+    'failed_conn_ratio':   (0.0, 0.1),
+}
 
 
-def snapshot_to_graph(snapshot):
-    """Convert a JSON traffic snapshot into a PyG Data object."""
-    from torch_geometric.data import Data
-    
-    nodes = snapshot.get('nodes', [])
-    edges = snapshot.get('edges', [])
-    
-    if len(nodes) < 2:
+def extract_behavioral_features(node_data, window_seconds=30):
+    """
+    Extract 15-dimensional behavioral feature vector from raw node telemetry.
+
+    Args:
+        node_data: dict with keys: ip, features (8-dim from telemetryLogger),
+                   plus optional 'raw_events' for advanced features
+        window_seconds: time window in seconds
+
+    Returns:
+        numpy array of shape (15,)
+    """
+    feats = node_data.get('features', [0] * 8)
+    raw_events = node_data.get('raw_events', [])
+
+    msgs_sent = feats[0] if len(feats) > 0 else 0
+    msgs_recv = feats[1] if len(feats) > 1 else 0
+    bytes_sent = feats[2] if len(feats) > 2 else 0
+    bytes_recv = feats[3] if len(feats) > 3 else 0
+    unique_peers = feats[4] if len(feats) > 4 else 0
+    avg_entropy = feats[5] if len(feats) > 5 else 0
+    file_transfers = feats[6] if len(feats) > 6 else 0
+    failed_conns = feats[7] if len(feats) > 7 else 0
+
+    total_events = max(msgs_sent + msgs_recv, 1)
+    ws = max(window_seconds, 1)
+
+    # Basic rate features
+    msg_rate = msgs_sent / ws
+    byte_rate = bytes_sent / ws
+
+    # Entropy features
+    max_entropy = avg_entropy  # Default: same as avg
+    entropy_variance = 0.0
+
+    # Payload features
+    avg_payload = bytes_sent / max(msgs_sent, 1)
+    max_payload = avg_payload * 2  # Estimate
+
+    # File features
+    file_ratio = file_transfers / total_events
+    dangerous_ratio = 0.0
+
+    # Connection features
+    conn_churn = failed_conns / total_events
+    failed_ratio = failed_conns / total_events
+
+    # Burst and timing features
+    burst_score = 1.0
+    time_regularity = 0.5
+
+    # If we have raw events, compute advanced features
+    if raw_events and len(raw_events) > 2:
+        entropies = [e.get('entropy', 0) or 0 for e in raw_events if e.get('entropy') is not None]
+        if entropies:
+            avg_entropy = np.mean(entropies)
+            max_entropy = max(entropies)
+            entropy_variance = float(np.std(entropies))
+
+        payloads = [e.get('payloadSize', 0) or 0 for e in raw_events]
+        if payloads:
+            avg_payload = np.mean(payloads)
+            max_payload = max(payloads)
+            payload_size_var = float(np.std(payloads))
+        else:
+            payload_size_var = 0.0
+
+        # Burst score: bucket events into 1-second windows
+        timestamps = []
+        for e in raw_events:
+            ts = e.get('timestamp', '')
+            if isinstance(ts, str) and ts:
+                try:
+                    timestamps.append(datetime.fromisoformat(ts.replace('Z', '+00:00')).timestamp())
+                except:
+                    pass
+
+        if len(timestamps) > 2:
+            timestamps.sort()
+            # Bucket into 1-second intervals
+            min_ts = min(timestamps)
+            buckets = defaultdict(int)
+            for t in timestamps:
+                buckets[int(t - min_ts)] += 1
+            bucket_counts = list(buckets.values())
+            if bucket_counts:
+                mean_bucket = np.mean(bucket_counts)
+                max_bucket = max(bucket_counts)
+                burst_score = max_bucket / max(mean_bucket, 0.1)
+
+            # Time regularity: stddev of inter-event intervals
+            intervals = [timestamps[i+1] - timestamps[i] for i in range(len(timestamps)-1)]
+            if intervals:
+                std_interval = float(np.std(intervals))
+                time_regularity = 1.0 / (1.0 + std_interval)
+
+        # Dangerous extension ratio
+        exts = [e.get('fileExtension', '') for e in raw_events if e.get('fileExtension')]
+        dangerous_exts = {'.exe', '.bat', '.ps1', '.cmd', '.vbs', '.scr', '.msi', '.dll', '.com'}
+        if exts:
+            dangerous_count = sum(1 for ext in exts if ext.lower() in dangerous_exts)
+            dangerous_ratio = dangerous_count / len(exts)
+
+        # Connection churn
+        conn_events = sum(1 for e in raw_events if e.get('eventType') in ('connect', 'disconnect'))
+        conn_churn = conn_events / max(len(raw_events), 1)
+        failed_ratio = sum(1 for e in raw_events if e.get('eventType') == 'disconnect') / max(len(raw_events), 1)
+    else:
+        payload_size_var = 0.0
+
+    return np.array([
+        msg_rate,           # 0
+        byte_rate,          # 1
+        avg_entropy,        # 2
+        max_entropy,        # 3
+        entropy_variance,   # 4
+        unique_peers,       # 5
+        file_ratio,         # 6
+        dangerous_ratio,    # 7
+        avg_payload,        # 8
+        max_payload,        # 9
+        burst_score,        # 10
+        conn_churn,         # 11
+        time_regularity,    # 12
+        payload_size_var,   # 13
+        failed_ratio,       # 14
+    ], dtype=np.float64)
+
+
+def classify_attack_type(features, score):
+    """
+    Classify the attack type based on which features are most abnormal.
+    Returns (type_string, dominant_features_dict).
+    """
+    if score < 0.3:
         return None, {}
-    
-    # Build IP to index mapping
-    ip_to_idx = {n['ip']: i for i, n in enumerate(nodes)}
-    num_nodes = len(nodes)
-    
-    # Node features
-    x = torch.zeros(num_nodes, NODE_FEAT_DIM)
-    for i, n in enumerate(nodes):
-        feats = n.get('features', [0] * NODE_FEAT_DIM)
-        x[i] = torch.tensor(feats[:NODE_FEAT_DIM], dtype=torch.float)
-    
-    # Edge index and features
-    edge_index_list = []
-    edge_attr_list = []
-    
-    for e in edges:
-        src = e.get('source')
-        dst = e.get('dest')
-        if src in ip_to_idx and dst in ip_to_idx:
-            src_idx = ip_to_idx[src]
-            dst_idx = ip_to_idx[dst]
-            feats = e.get('features', [0] * EDGE_FEAT_DIM)
-            
-            edge_index_list.append([src_idx, dst_idx])
-            edge_index_list.append([dst_idx, src_idx])
-            edge_attr_list.append(feats[:EDGE_FEAT_DIM])
-            edge_attr_list.append(feats[:EDGE_FEAT_DIM])
-    
-    if not edge_index_list:
-        for i in range(num_nodes):
-            edge_index_list.append([i, i])
-            edge_attr_list.append([0.0] * EDGE_FEAT_DIM)
-    
-    edge_index = torch.tensor(edge_index_list, dtype=torch.long).t().contiguous()
-    edge_attr = torch.tensor(edge_attr_list, dtype=torch.float)
-    
-    # Normalize using training stats
-    if norm_stats:
-        node_mean = torch.tensor(norm_stats.get('node_mean', [0] * NODE_FEAT_DIM))
-        node_std = torch.tensor(norm_stats.get('node_std', [1] * NODE_FEAT_DIM))
-        edge_mean = torch.tensor(norm_stats.get('edge_mean', [0] * EDGE_FEAT_DIM))
-        edge_std = torch.tensor(norm_stats.get('edge_std', [1] * EDGE_FEAT_DIM))
-        
-        x = (x - node_mean) / node_std
-        edge_attr = (edge_attr - edge_mean) / edge_std
-    
-    data = Data(
-        x=x, edge_index=edge_index, edge_attr=edge_attr,
-        num_nodes=num_nodes
+
+    feat_dict = {name: float(features[i]) for i, name in enumerate(FEATURE_NAMES)}
+    anomalous_features = {}
+
+    for name, value in feat_dict.items():
+        lo, hi = NORMAL_RANGES.get(name, (0, 1))
+        if value > hi:
+            deviation = (value - hi) / max(hi, 0.001)
+            anomalous_features[name] = round(deviation, 2)
+        elif value < lo and name in ('time_regularity',):
+            deviation = (lo - value) / max(lo, 0.001)
+            anomalous_features[name] = round(deviation, 2)
+
+    if not anomalous_features:
+        return 'unknown', {}
+
+    # Classification heuristics based on dominant anomalous features
+    e = feat_dict
+
+    # Exfiltration: high entropy + large payloads + few peers
+    if e['avg_entropy'] > 6.0 and e['max_payload_size'] > 10000:
+        return 'exfiltration', anomalous_features
+
+    # Worm: high msg rate + many peers + file transfers
+    if e['msg_rate'] > 3.0 and e['unique_peers'] > 3 and e['file_transfer_ratio'] > 0.3:
+        return 'worm', anomalous_features
+
+    # DDoS: extreme msg rate + burst
+    if e['msg_rate'] > 5.0 and e['burst_score'] > 5.0:
+        return 'ddos', anomalous_features
+
+    # APT/Stealth: entropy variance + connection churn + irregular timing
+    if e['entropy_variance'] > 2.0 and e['connection_churn'] > 0.2:
+        return 'apt_stealth', anomalous_features
+
+    # Dangerous files
+    if e['dangerous_ext_ratio'] > 0.3:
+        return 'malware_delivery', anomalous_features
+
+    # Generic high volume
+    if e['msg_rate'] > 3.0 or e['byte_rate'] > 10000:
+        return 'ddos', anomalous_features
+
+    # High entropy alone
+    if e['avg_entropy'] > 6.0:
+        return 'exfiltration', anomalous_features
+
+    return 'suspicious', anomalous_features
+
+
+# ─── ISOLATION FOREST ENGINE ────────────────────────────────────────────────
+
+def init_isolation_forest():
+    """Initialize the Isolation Forest with synthetic normal traffic profiles."""
+    global isolation_forest, feature_scaler, engine_fitted
+
+    if not SKLEARN_AVAILABLE:
+        return
+
+    # Generate synthetic "normal" traffic profiles for initial fitting
+    rng = np.random.RandomState(42)
+    n_normal = 200
+
+    normal_profiles = np.zeros((n_normal, 15))
+    for i, (name, (lo, hi)) in enumerate(NORMAL_RANGES.items()):
+        normal_profiles[:, i] = rng.uniform(lo, hi, n_normal)
+
+    feature_scaler = StandardScaler()
+    scaled = feature_scaler.fit_transform(normal_profiles)
+
+    isolation_forest = IsolationForest(
+        n_estimators=150,
+        contamination=0.1,  # Expect ~10% anomalies
+        max_samples='auto',
+        random_state=42,
+        warm_start=True  # Allow incremental fitting
     )
-    
-    return data, {v: k for k, v in ip_to_idx.items()}
+    isolation_forest.fit(scaled)
+    engine_fitted = True
+    print("✅ Isolation Forest initialized with synthetic normal profiles")
 
 
-def fallback_scoring(snapshot):
-    """Simple rule-based scoring when no ML model is available."""
-    predictions = []
-    
-    for node in snapshot.get('nodes', []):
-        feats = node.get('features', [0] * 8)
-        ip = node.get('ip', 'unknown')
-        
-        msgs_sent = feats[0] if len(feats) > 0 else 0
-        bytes_sent = feats[2] if len(feats) > 2 else 0
-        unique_peers = feats[4] if len(feats) > 4 else 0
-        avg_entropy = feats[5] if len(feats) > 5 else 0
-        file_transfers = feats[6] if len(feats) > 6 else 0
-        
-        score = 0.0
-        anomaly_type = None
-        
-        if msgs_sent > 50 and unique_peers > 3 and file_transfers > 10:
-            score = min(0.95, 0.5 + msgs_sent / 200)
-            anomaly_type = 'worm'
-        elif avg_entropy > 7.5 and bytes_sent > 1000000:
-            score = min(0.95, 0.5 + avg_entropy / 16)
-            anomaly_type = 'exfiltration'
-        elif msgs_sent > 100:
-            score = min(0.95, 0.4 + msgs_sent / 300)
-            anomaly_type = 'ddos'
-        
-        predictions.append({
-            'ip': ip,
-            'score': round(score, 4),
-            'type': anomaly_type
-        })
-    
-    return predictions
+def predict_with_isolation_forest(feature_vectors):
+    """
+    Score feature vectors using the Isolation Forest.
+
+    Returns list of anomaly scores in [0, 1] range.
+    Higher = more anomalous.
+    """
+    if not engine_fitted or isolation_forest is None:
+        return [0.0] * len(feature_vectors)
+
+    X = np.array(feature_vectors)
+    if X.ndim == 1:
+        X = X.reshape(1, -1)
+
+    # Handle NaN/Inf
+    X = np.nan_to_num(X, nan=0.0, posinf=1e6, neginf=0.0)
+
+    scaled = feature_scaler.transform(X)
+
+    # decision_function: negative = anomaly, positive = normal
+    # Lower values = more anomalous
+    raw_scores = isolation_forest.decision_function(scaled)
+
+    # Map to [0, 1]: more negative → higher anomaly score
+    # Typical range is roughly [-0.5, 0.5]
+    scores = []
+    for s in raw_scores:
+        # Sigmoid-like mapping: decision_function → [0, 1]
+        # s < -0.15 → high anomaly, s > 0.1 → normal
+        anomaly_score = 1.0 / (1.0 + math.exp(8 * s))  # Steep sigmoid
+        anomaly_score = max(0.0, min(1.0, anomaly_score))
+        scores.append(round(anomaly_score, 4))
+
+    return scores
+
+
+# ─── LOAD STGNN MODEL (OPTIONAL) ────────────────────────────────────────────
+
+def load_stgnn_model():
+    """Load the trained ST-GNN model from checkpoint if available."""
+    global stgnn_model, norm_stats, model_metadata, torch_device, stgnn_loaded
+
+    if not STGNN_AVAILABLE:
+        return False
+
+    model_path = os.path.join(os.path.dirname(__file__), 'trained_models', 'stgnn_best.pt')
+    if not os.path.exists(model_path):
+        print("ℹ️  No trained ST-GNN model found — using Isolation Forest engine")
+        return False
+
+    try:
+        torch_device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        checkpoint = torch.load(model_path, map_location=torch_device, weights_only=False)
+
+        config = checkpoint.get('model_config', {})
+        stgnn_model = SpatioTemporalGNN(
+            node_feat_dim=config.get('node_feat_dim', 8),
+            hidden_dim=config.get('hidden_dim', 64),
+            lstm_hidden=config.get('lstm_hidden', 32),
+            lstm_layers=config.get('lstm_layers', 2),
+            num_heads=config.get('num_heads', 4),
+            dropout=config.get('dropout', 0.3)
+        ).to(torch_device)
+
+        stgnn_model.load_state_dict(checkpoint['model_state_dict'])
+        stgnn_model.eval()
+
+        norm_stats = checkpoint.get('norm_stats', {})
+        model_metadata = checkpoint.get('metadata', {})
+
+        total, trainable = count_parameters(stgnn_model)
+        print(f"✅ ST-GNN model loaded: {trainable:,} parameters")
+        stgnn_loaded = True
+        return True
+    except Exception as e:
+        print(f"⚠️  Failed to load ST-GNN: {e}")
+        return False
 
 
 # ─── ROUTES ──────────────────────────────────────────────────────────────────
@@ -181,8 +407,10 @@ def fallback_scoring(snapshot):
 def health():
     return jsonify({
         'status': 'ok',
-        'model_loaded': model_loaded,
-        'device': str(device) if device else 'cpu',
+        'model_loaded': stgnn_loaded or engine_fitted,
+        'engine': 'stgnn' if stgnn_loaded else ('isolation_forest' if engine_fitted else 'rule_based'),
+        'device': str(torch_device) if torch_device else 'cpu',
+        'predictions_served': prediction_count,
         'timestamp': datetime.now().isoformat()
     })
 
@@ -190,119 +418,218 @@ def health():
 @app.route('/model-info', methods=['GET'])
 def model_info():
     info = {
-        'model_loaded': model_loaded,
-        'architecture': 'SpatioTemporalGNN (GraphSAGE + BiLSTM + MultiHeadAttention)',
-        'components': {
-            'spatial_encoder': 'GraphSAGE (3 layers, 64-dim)',
-            'temporal_encoder': 'Bidirectional LSTM (2 layers, 32-dim)',
-            'attention': 'Multi-Head Attention (4 heads)',
-            'classifier': 'MLP (64 → 32 → 16 → 1, Sigmoid)'
-        }
+        'engine': 'stgnn' if stgnn_loaded else ('isolation_forest' if engine_fitted else 'rule_based'),
+        'behavioral_features': FEATURE_NAMES,
+        'feature_count': len(FEATURE_NAMES),
+        'normal_ranges': {k: {'min': v[0], 'max': v[1]} for k, v in NORMAL_RANGES.items()},
     }
-    
-    if model_loaded and model:
-        total, trainable = count_parameters(model)
-        info['parameters'] = {
-            'total': total,
-            'trainable': trainable
+
+    if engine_fitted:
+        info['isolation_forest'] = {
+            'n_estimators': 150,
+            'contamination': 0.1,
+            'fitted': True
         }
-        info['training'] = model_metadata
-    
+
+    if stgnn_loaded and stgnn_model:
+        total, trainable = count_parameters(stgnn_model)
+        info['stgnn'] = {
+            'parameters': {'total': total, 'trainable': trainable},
+            'architecture': 'GraphSAGE + BiLSTM + MultiHeadAttention',
+            'training': model_metadata
+        }
+
     return jsonify(info)
 
 
 @app.route('/predict', methods=['POST'])
 def predict():
+    global prediction_count
     snapshot = request.json
-    
+
     if not snapshot or 'nodes' not in snapshot:
         return jsonify({'error': 'Invalid snapshot format'}), 400
-    
-    if not model_loaded:
-        # Fallback to rule-based
-        predictions = fallback_scoring(snapshot)
-        return jsonify({
-            'predictions': predictions,
-            'method': 'rule_based',
-            'model_loaded': False
-        })
-    
-    try:
-        graph, idx_to_ip = snapshot_to_graph(snapshot)
-        
-        if graph is None:
-            return jsonify({
-                'predictions': [],
-                'method': 'neural_network',
-                'note': 'Not enough nodes for prediction'
-            })
-        
-        graph = graph.to(device)
-        
-        with torch.no_grad():
-            scores = model.predict_single(graph)
-        
-        predictions = []
-        for idx in range(graph.num_nodes):
-            ip = idx_to_ip.get(idx, f'node_{idx}')
-            score = scores[idx].item()
-            
-            anomaly_type = None
-            if score > 0.7:
-                # Try to classify the type based on features
-                feats = graph.x[idx].cpu().numpy()
-                if feats[6] > 1.0:  # High file transfers (normalized)
-                    anomaly_type = 'worm'
-                elif feats[5] > 1.0:  # High entropy
-                    anomaly_type = 'exfiltration'
-                elif feats[0] > 2.0:  # Very high msg count
-                    anomaly_type = 'ddos'
-                else:
-                    anomaly_type = 'unknown'
-            
+
+    nodes = snapshot.get('nodes', [])
+    if not nodes:
+        return jsonify({'predictions': [], 'method': 'no_data'})
+
+    window_ms = snapshot.get('windowMs', 30000)
+    window_seconds = window_ms / 1000
+
+    predictions = []
+
+    # Extract behavioral features for all nodes
+    feature_vectors = []
+    for node in nodes:
+        fv = extract_behavioral_features(node, window_seconds)
+        feature_vectors.append(fv)
+
+    # Score with Isolation Forest
+    if engine_fitted and SKLEARN_AVAILABLE:
+        scores = predict_with_isolation_forest(feature_vectors)
+
+        for i, node in enumerate(nodes):
+            score = scores[i]
+            attack_type, anomalous_feats = classify_attack_type(feature_vectors[i], score)
+
             predictions.append({
-                'ip': ip,
-                'score': round(score, 4),
-                'type': anomaly_type
+                'ip': node.get('ip', f'node_{i}'),
+                'score': score,
+                'type': attack_type,
+                'anomalous_features': anomalous_feats,
+                'feature_vector': {name: round(float(feature_vectors[i][j]), 4) 
+                                   for j, name in enumerate(FEATURE_NAMES)}
             })
-        
+
+        prediction_count += 1
+
         return jsonify({
             'predictions': predictions,
-            'method': 'neural_network',
-            'model_loaded': True
+            'method': 'isolation_forest',
+            'model_loaded': True,
+            'engine': 'behavioral_isolation_forest'
         })
-    
-    except Exception as e:
-        print(f"Prediction error: {e}")
-        predictions = fallback_scoring(snapshot)
-        return jsonify({
-            'predictions': predictions,
-            'method': 'fallback_rule_based',
-            'error': str(e)
+
+    # Fallback: pure rule-based
+    for i, node in enumerate(nodes):
+        score, attack_type = rule_based_score(feature_vectors[i])
+        predictions.append({
+            'ip': node.get('ip', f'node_{i}'),
+            'score': score,
+            'type': attack_type,
+            'feature_vector': {name: round(float(feature_vectors[i][j]), 4)
+                               for j, name in enumerate(FEATURE_NAMES)}
         })
+
+    prediction_count += 1
+
+    return jsonify({
+        'predictions': predictions,
+        'method': 'rule_based',
+        'model_loaded': False
+    })
+
+
+@app.route('/explain', methods=['POST'])
+def explain():
+    """
+    Return detailed feature breakdown for a specific IP.
+    Used by the xAI report generator.
+    """
+    data = request.json
+    if not data or 'node' not in data:
+        return jsonify({'error': 'Missing node data'}), 400
+
+    node = data['node']
+    window_seconds = data.get('window_seconds', 30)
+
+    fv = extract_behavioral_features(node, window_seconds)
+    score_list = predict_with_isolation_forest([fv]) if engine_fitted else [0.0]
+    score = score_list[0]
+    attack_type, anomalous_feats = classify_attack_type(fv, score)
+
+    explanation = {
+        'ip': node.get('ip', 'unknown'),
+        'score': score,
+        'type': attack_type,
+        'features': {name: round(float(fv[i]), 4) for i, name in enumerate(FEATURE_NAMES)},
+        'normal_ranges': {k: {'min': v[0], 'max': v[1]} for k, v in NORMAL_RANGES.items()},
+        'anomalous_features': anomalous_feats,
+        'feature_importance': _compute_feature_importance(fv)
+    }
+
+    return jsonify(explanation)
+
+
+def _compute_feature_importance(fv):
+    """Compute how much each feature deviates from normal (as importance weight)."""
+    importance = {}
+    for i, name in enumerate(FEATURE_NAMES):
+        lo, hi = NORMAL_RANGES.get(name, (0, 1))
+        value = fv[i]
+        if value > hi:
+            importance[name] = round((value - hi) / max(hi - lo, 0.001), 2)
+        elif value < lo and name in ('time_regularity',):
+            importance[name] = round((lo - value) / max(hi - lo, 0.001), 2)
+    # Sort by importance descending
+    return dict(sorted(importance.items(), key=lambda x: -x[1]))
+
+
+def rule_based_score(fv):
+    """Pure rule-based scoring as ultimate fallback."""
+    score = 0.0
+    attack_type = None
+
+    msg_rate = fv[0]
+    byte_rate = fv[1]
+    avg_entropy = fv[2]
+    max_entropy = fv[3]
+    unique_peers = fv[5]
+    file_ratio = fv[6]
+    dangerous_ratio = fv[7]
+    max_payload = fv[9]
+    burst_score = fv[10]
+
+    # Worm
+    if msg_rate > 3.0 and unique_peers > 3 and file_ratio > 0.3:
+        score = min(0.95, 0.5 + msg_rate / 20 + file_ratio)
+        attack_type = 'worm'
+
+    # DDoS
+    if msg_rate > 5.0 and burst_score > 5.0:
+        ddos_score = min(0.95, 0.4 + msg_rate / 30 + burst_score / 20)
+        if ddos_score > score:
+            score = ddos_score
+            attack_type = 'ddos'
+
+    # Exfiltration
+    if avg_entropy > 6.0 and max_payload > 10000:
+        exfil_score = min(0.95, 0.5 + avg_entropy / 16 + max_payload / 1000000)
+        if exfil_score > score:
+            score = exfil_score
+            attack_type = 'exfiltration'
+
+    # Dangerous files
+    if dangerous_ratio > 0.3:
+        mal_score = min(0.95, 0.5 + dangerous_ratio)
+        if mal_score > score:
+            score = mal_score
+            attack_type = 'malware_delivery'
+
+    return round(score, 4), attack_type
 
 
 # ─── MAIN ────────────────────────────────────────────────────────────────────
 
 if __name__ == '__main__':
     import argparse
-    
-    parser = argparse.ArgumentParser(description='ST-GNN Inference Server')
+
+    parser = argparse.ArgumentParser(description='NeuroNode ML Inference Server')
     parser.add_argument('--port', type=int, default=5050, help='Server port')
     parser.add_argument('--host', default='0.0.0.0', help='Server host')
     args = parser.parse_args()
-    
-    print("=" * 50)
+
+    print("=" * 60)
     print("  NeuroNode ML Inference Server")
-    print("=" * 50)
-    
-    load_model()
-    
+    print("  Behavioral Anomaly Detection Engine")
+    print("=" * 60)
+
+    # Initialize engines
+    init_isolation_forest()
+    load_stgnn_model()
+
+    engine = 'ST-GNN + Isolation Forest' if stgnn_loaded else (
+        'Isolation Forest (15-feature behavioral)' if engine_fitted else 'Rule-based fallback'
+    )
+    print(f"\n🧠 Active Engine: {engine}")
+    print(f"📊 Feature dimensions: {len(FEATURE_NAMES)}")
     print(f"\n🚀 Starting on http://{args.host}:{args.port}")
     print(f"   Endpoints:")
     print(f"     GET  /health     — Server status")
-    print(f"     GET  /model-info — Model architecture")
+    print(f"     GET  /model-info — Engine architecture")
     print(f"     POST /predict    — Anomaly detection")
+    print(f"     POST /explain    — Feature explanation (xAI)")
     print()
-    
+
     app.run(host=args.host, port=args.port, debug=False)

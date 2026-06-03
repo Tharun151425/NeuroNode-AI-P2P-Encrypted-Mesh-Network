@@ -178,3 +178,41 @@
   height: 8px;
   border-radius: 50%;
 }
+
+/* Threat Report in Node Panel */
+.threat-report-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-glass);
+}
+.threat-report-section .label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: block;
+  margin-bottom: 6px;
+}
+.threat-report-text {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.08);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid #ef4444;
+  margin: 0;
+}
+
+.text-warning { color: #f59e0b; }
+
+/* Danger edges (quarantined connections) */
+.danger-link {
+  stroke: rgba(239, 68, 68, 0.6) !important;
+  stroke-dasharray: 8,4 !important;
+  animation: dangerPulse 1.5s ease-in-out infinite;
+}
+@keyframes dangerPulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}

@@ -10,6 +10,7 @@
 const http = require('http');
 const tcpManager = require('./tcpManager');
 const { getTrafficSnapshot, getFrequencyForIp } = require('./telemetryLogger');
+const { generateThreatReport, clearReportCache } = require('./xaiReportGenerator');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
@@ -212,12 +213,12 @@ async function pollForAnomalies() {
         }
 
         // Process scores
-        for (const { ip, score, type } of scores) {
-            latestScores.set(ip, { score, type, timestamp: Date.now() });
+        for (const { ip, score, type, feature_vector, anomalous_features } of scores) {
+            latestScores.set(ip, { score, type, timestamp: Date.now(), feature_vector, anomalous_features });
 
             if (score >= ANOMALY_THRESHOLD) {
                 console.log(`🚨 ANOMALY DETECTED: ${ip} (score: ${score}, type: ${type})`);
-                await handleQuarantine(ip, score, type);
+                await handleQuarantine(ip, score, type, feature_vector, anomalous_features);
             } else if (score >= WARNING_THRESHOLD) {
                 if (ioRef) {
                     ioRef.emit('anomaly:warning', { ip, score, type });
@@ -243,22 +244,37 @@ async function pollForAnomalies() {
 
 // ─── QUARANTINE HANDLER ─────────────────────────────────────────────────────
 
-async function handleQuarantine(ip, score, type) {
+async function handleQuarantine(ip, score, type, featureVector, anomalousFeatures) {
     // Check if already quarantined
     const device = await prisma.device.findUnique({ where: { ip } });
     if (device && device.isQuarantined) return; // Already handled
+
+    // Generate xAI Threat Intelligence Report
+    let threatReport = '';
+    try {
+        const { report, source } = await generateThreatReport(
+            ip, score, type, featureVector || {}, anomalousFeatures || {}
+        );
+        threatReport = report;
+        console.log(`📋 Threat report generated (${source}): ${report.slice(0, 80)}...`);
+    } catch (e) {
+        threatReport = `Anomaly detected: ${type || 'unknown'} (score: ${score}). Report generation failed.`;
+        console.error('Threat report generation error:', e.message);
+    }
+
+    const quarantineReason = `Anomaly detected: ${type || 'unknown'} (score: ${score})`;
 
     // Mark in DB
     await prisma.device.upsert({
         where: { ip },
         update: {
             isQuarantined: true,
-            quarantineReason: `Anomaly detected: ${type || 'unknown'} (score: ${score})`
+            quarantineReason
         },
         create: {
             ip,
             isQuarantined: true,
-            quarantineReason: `Anomaly detected: ${type || 'unknown'} (score: ${score})`
+            quarantineReason
         }
     });
 
@@ -269,13 +285,22 @@ async function handleQuarantine(ip, score, type) {
         ip,
         score,
         type,
-        reason: `Anomaly detected: ${type || 'unknown'} (score: ${score})`,
+        reason: quarantineReason,
+        threatReport,
         timestamp: new Date().toISOString()
     };
 
     // Emit quarantine alert via Socket.IO
     if (ioRef) {
         ioRef.emit('quarantine:alert', alertPayload);
+        // Emit the xAI threat report separately for the admin dashboard
+        ioRef.emit('anomaly:threat_report', {
+            ip,
+            score,
+            type,
+            report: threatReport,
+            timestamp: new Date().toISOString()
+        });
     }
     tcpManager.tcpEvents.emit('quarantine:alert', alertPayload);
 
@@ -314,16 +339,25 @@ async function handleAppeal(ip) {
 
 // ─── START / STOP ───────────────────────────────────────────────────────────
 
-function startAnomalyBridge(io) {
-    // Store Socket.IO reference for emitting events
+function startAnomalyBridge(io, options = {}) {
     if (io) ioRef = io;
 
-    console.log('🧠 Anomaly Bridge started (polling every 5s)');
+    const mode = options.detectionMode || 'auto';
+
+    if (mode === 'rulebased') {
+        // Force rule-based only — never check ML server
+        mlServerOnline = false;
+        console.log('🧠 Anomaly Bridge started in RULE-BASED mode (ML server bypassed)');
+        pollTimer = setInterval(pollForAnomalies, POLL_INTERVAL_MS);
+        return;
+    }
+
+    console.log(`🧠 Anomaly Bridge started (mode: ${mode}, polling every 5s)`);
 
     // Initial health check
     checkMLHealth();
 
-    // Periodic health check (every 15s — more frequent for faster detection)
+    // Periodic health check (every 15s)
     healthTimer = setInterval(checkMLHealth, 15000);
 
     // Main polling loop
