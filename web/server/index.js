@@ -27,7 +27,15 @@ const io = new Server(server, {
 
 // File extensions blocked for security reasons
 const BLOCKED_EXTENSIONS = ['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.msi', '.com', '.dll', '.sys'];
+const SLOW_CHAT_BLOCKED_EXTENSIONS = ['.exe', '.bat', '.ps1', '.cmd', '.vbs', '.js', '.py', '.sh', '.msi', '.scr', '.com', '.dll'];
 const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
+const SLOW_CHAT_COOLDOWN_MS = 30000; // 30 seconds between messages in slow chat
+
+// Track last message time for slow-chat enforcement
+const slowChatTimestamps = new Map(); // Map<virtualIp, lastSendTimestamp>
+
+// Disconnect grace period to prevent offline/online race
+const disconnectTimers = new Map(); // Map<virtualIp, setTimeout ID>
 
 app.use(cors());
 app.use(express.json());
@@ -752,6 +760,89 @@ app.get('/api/admin/check', (req, res) => {
   res.json({ isAdmin });
 });
 
+// ─── ADMIN PORTAL LOGIN ─────────────────────────────────────────────────────
+
+const ADMIN_PASSWORD = 'admin123';
+let ADMIN_RECOVERY_HASH = 'neuronode-recovery-a7f3b2c1d4e5';
+// Try to load from .secrets file
+try {
+  const secretsPath = path.join(__dirname, '..', '.secrets');
+  if (fs.existsSync(secretsPath)) {
+    const secretsContent = fs.readFileSync(secretsPath, 'utf-8');
+    const hashMatch = secretsContent.match(/ADMIN_RECOVERY_HASH=(.+)/);
+    if (hashMatch) ADMIN_RECOVERY_HASH = hashMatch[1].trim();
+  }
+} catch (e) { /* use default */ }
+
+app.post('/api/admin/login', (req, res) => {
+  const { password } = req.body;
+  if (!password) return res.status(400).json({ error: 'Password required' });
+  
+  // Check password or recovery hash
+  if (password === ADMIN_PASSWORD || password === ADMIN_RECOVERY_HASH) {
+    return res.json({ success: true, token: 'admin-session-' + Date.now() });
+  }
+  return res.status(401).json({ error: 'Invalid password' });
+});
+
+// ─── ENFORCEMENT STATUS (for clients to check their own status) ─────────────
+
+app.get('/api/enforcement/status', async (req, res) => {
+  const virtualIp = req.query.virtualIp;
+  if (!virtualIp) return res.json({ tier: null });
+  try {
+    const device = await prisma.device.findUnique({ where: { ip: virtualIp } });
+    if (!device) return res.json({ tier: null });
+    
+    const now = new Date();
+    // Auto-clear expired enforcement
+    if (device.slowChatUntil && new Date(device.slowChatUntil) < now) {
+      await prisma.device.update({ where: { ip: virtualIp }, data: { slowChatUntil: null, blastRadiusTier: null, threatSummary: null } });
+      return res.json({ tier: null });
+    }
+    if (device.quarantineUntil && new Date(device.quarantineUntil) < now && !device.blacklisted) {
+      await prisma.device.update({ where: { ip: virtualIp }, data: { isQuarantined: false, quarantineUntil: null, blastRadiusTier: null, threatSummary: null } });
+      return res.json({ tier: null });
+    }
+    
+    res.json({
+      tier: device.blastRadiusTier,
+      blacklisted: device.blacklisted,
+      blacklistReason: device.blacklistReason,
+      isQuarantined: device.isQuarantined,
+      quarantineReason: device.quarantineReason,
+      quarantineUntil: device.quarantineUntil,
+      slowChatUntil: device.slowChatUntil,
+      threatSummary: device.threatSummary
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── ADMIN: CLEAR ENFORCEMENT (reset all tiers) ────────────────────────────
+
+app.post('/api/admin/reset-enforcement', async (req, res) => {
+  try {
+    await prisma.device.updateMany({
+      data: {
+        blacklisted: false,
+        blacklistReason: null,
+        blastRadiusTier: null,
+        isQuarantined: false,
+        quarantineReason: null,
+        quarantineUntil: null,
+        slowChatUntil: null,
+        threatSummary: null
+      }
+    });
+    if (io) io.emit('enforcement:reset');
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ─── SPA FALLBACK ───────────────────────────────────────────────────────────
 
 app.get('{*path}', (req, res) => {
@@ -778,6 +869,22 @@ io.on('connection', (socket) => {
       return; // Don't add to webClients, don't broadcast, don't create Device
     }
 
+    // WP1 FIX: Cancel any pending disconnect timer for this user (reconnect)
+    if (disconnectTimers.has(virtualIp)) {
+      clearTimeout(disconnectTimers.get(virtualIp));
+      disconnectTimers.delete(virtualIp);
+    }
+
+    // If user already has a socket, close the old one silently (no offline broadcast)
+    const existingClient = webClients.get(virtualIp);
+    if (existingClient && existingClient.socketId !== socket.id) {
+      const oldSocket = io.sockets.sockets.get(existingClient.socketId);
+      if (oldSocket) {
+        oldSocket._silentDisconnect = true; // Flag to skip offline broadcast
+        oldSocket.disconnect(true);
+      }
+    }
+
     webClients.set(virtualIp, {
       socketId: socket.id,
       ip: socket.handshake.address,
@@ -797,10 +904,18 @@ io.on('connection', (socket) => {
 
     // Broadcast that a new device came online
     io.emit('device:online', { ip: virtualIp, displayName, avatarColor });
+
+    // WP1 FIX: Send the full online user list to the newly connected client
+    const onlineList = [];
+    for (const [cid, client] of webClients) {
+      onlineList.push({ ip: client.virtualIp, displayName: client.displayName, avatarColor: client.avatarColor });
+    }
+    socket.emit('device:status_sync', onlineList);
+
     console.log(`[Socket] Registered: ${displayName} (${virtualIp})`);
   });
 
-  // ─── CHAT via Socket.IO ─────────────────────────────────────────────────
+  // ─── CHAT via Socket.IO (with WP5 enforcement) ──────────────────────────
   socket.on('chat:send', async (data) => {
     const { virtualIp: senderIp, targetIp, text, type, isSpoiler, expiresIn } = data || {};
     if (!senderIp || !targetIp || !text) return;
@@ -811,6 +926,37 @@ io.on('connection', (socket) => {
 
       if (!myDevice || !targetDevice) {
         socket.emit('chat:error', { error: 'Device not found' });
+        return;
+      }
+
+      // ─── ENFORCEMENT CHECKS ─────────────────────────────────────────
+      // Tier 1: Blacklisted — completely blocked
+      if (myDevice.blacklisted) {
+        socket.emit('chat:error', { error: 'BLACKLISTED — You have been removed from the network.', enforcement: 'blacklisted' });
+        return;
+      }
+      // Tier 2: Quarantined — chat locked
+      if (myDevice.isQuarantined) {
+        const now = new Date();
+        if (!myDevice.quarantineUntil || new Date(myDevice.quarantineUntil) > now) {
+          socket.emit('chat:error', { error: 'Your account is quarantined due to a detected attack. Chat disabled for security.', enforcement: 'quarantined' });
+          return;
+        }
+      }
+      // Tier 3: Slow Chat — rate limited
+      if (myDevice.slowChatUntil && new Date(myDevice.slowChatUntil) > new Date()) {
+        const lastSend = slowChatTimestamps.get(senderIp) || 0;
+        const now = Date.now();
+        if (now - lastSend < SLOW_CHAT_COOLDOWN_MS) {
+          const waitSec = Math.ceil((SLOW_CHAT_COOLDOWN_MS - (now - lastSend)) / 1000);
+          socket.emit('chat:error', { error: `Slow Chat mode active. Wait ${waitSec}s before sending.`, enforcement: 'slow_chat', cooldownRemaining: waitSec });
+          return;
+        }
+        slowChatTimestamps.set(senderIp, now);
+      }
+      // Also check if TARGET is quarantined (can't receive messages)
+      if (targetDevice.isQuarantined || targetDevice.blacklisted) {
+        socket.emit('chat:error', { error: 'This user is currently quarantined and cannot receive messages.', enforcement: 'target_quarantined' });
         return;
       }
 
@@ -887,6 +1033,27 @@ io.on('connection', (socket) => {
       });
       return;
     }
+
+    // ─── WP5 FILE ENFORCEMENT ───────────────────────────────────────
+    try {
+      const senderDevice = await prisma.device.findUnique({ where: { ip: senderIp } });
+      if (senderDevice) {
+        if (senderDevice.blacklisted) {
+          socket.emit('file:rejected', { fileName, reason: 'BLACKLISTED — You cannot send files.' });
+          return;
+        }
+        if (senderDevice.isQuarantined) {
+          socket.emit('file:rejected', { fileName, reason: 'Your account is quarantined. File transfer disabled.' });
+          return;
+        }
+        if (senderDevice.slowChatUntil && new Date(senderDevice.slowChatUntil) > new Date()) {
+          if (SLOW_CHAT_BLOCKED_EXTENSIONS.includes(ext)) {
+            socket.emit('file:rejected', { fileName, reason: `Slow Chat mode: ${ext} files are blocked. Only safe files (.pdf, .png, .jpg, .txt) allowed.` });
+            return;
+          }
+        }
+      }
+    } catch (e) { /* enforcement is best-effort */ }
 
     try {
       const myDevice = await prisma.device.findUnique({ where: { ip: senderIp } });
@@ -1090,13 +1257,33 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Handle disconnect
+  // Handle disconnect — WP1 FIX: 2-second grace period to prevent race condition
   socket.on('disconnect', () => {
+    // Skip offline broadcast if this was a silent disconnect (reconnect replaced it)
+    if (socket._silentDisconnect) return;
+
     for (const [key, client] of webClients) {
       if (client.socketId === socket.id) {
-        webClients.delete(key);
-        io.emit('device:offline', { ip: client.virtualIp });
-        console.log(`[Socket] Disconnected: ${client.displayName} (${client.virtualIp})`);
+        const virtualIp = client.virtualIp;
+        const displayName = client.displayName;
+
+        // Grace period: wait 2 seconds before broadcasting offline
+        // If the user reconnects within 2s, the timer is cancelled in register handler
+        const timer = setTimeout(() => {
+          disconnectTimers.delete(virtualIp);
+          // Check if the user reconnected with a different socket
+          const currentClient = webClients.get(virtualIp);
+          if (currentClient && currentClient.socketId !== socket.id) {
+            // User reconnected — don't broadcast offline
+            return;
+          }
+          // User is truly offline
+          webClients.delete(virtualIp);
+          io.emit('device:offline', { ip: virtualIp });
+          console.log(`[Socket] Disconnected: ${displayName} (${virtualIp})`);
+        }, 2000);
+
+        disconnectTimers.set(virtualIp, timer);
         break;
       }
     }

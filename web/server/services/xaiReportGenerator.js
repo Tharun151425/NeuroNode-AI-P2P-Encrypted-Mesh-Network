@@ -130,7 +130,7 @@ function generateTemplateReport(ip, score, attackType, features, anomalousFeatur
 
         apt_stealth: `User ${ip} exhibits Advanced Persistent Threat (APT) behavior: entropy variance of ${features.entropy_variance || 0} combined with connection churn rate of ${features.connection_churn || 0}. This mixed pattern of normal and anomalous traffic suggests a sophisticated attacker blending reconnaissance with data exfiltration.`,
 
-        malware_delivery: `User ${ip} is delivering potentially malicious files: ${((features.dangerous_ext_ratio || 0) * 100).toFixed(0)}% of transferred files use dangerous extensions (.exe, .bat, .ps1). Combined with ${features.msg_rate || 0}/sec message rate, this indicates automated malware distribution.`,
+        malware_delivery: `User ${ip} is delivering potentially malicious files: ${((features.dangerous_ext_ratio || 0) * 100).toFixed(0)}% of transferred files use dangerous extensions (.exe, .bat, .ps1). Combined with ${features.msg_rate || 0}/sec message rate at machine speed, this indicates automated malware distribution. The attack was caught by burst detection: 20+ events in under 3 seconds with inhuman timing gaps.`,
 
         suspicious: `User ${ip} triggered anomaly detection (score: ${scorePercent}%) with unusual behavioral metrics. ${topFeatures.length > 0 ? 'Elevated: ' + topFeatures.join(', ') + '.' : ''} The traffic pattern deviates from established baseline behavior and warrants investigation.`,
 
@@ -139,6 +139,22 @@ function generateTemplateReport(ip, score, attackType, features, anomalousFeatur
 
     return templates[attackType] || templates['unknown'];
 }
+
+/**
+ * Generate blast-radius-specific templates for each enforcement tier.
+ */
+function generateBlastRadiusReport(tier, ip, targetIp, attackType, score) {
+    const scorePercent = (score * 100).toFixed(1);
+    const templates = {
+        1: `THREAT ACTOR IDENTIFIED: Node ${ip} has been classified as a hostile actor conducting a ${attackType || 'malicious'} attack (confidence: ${scorePercent}%). The node exhibited machine-speed message delivery (>20 events/3s), consistent with automated attack tooling. The node has been blacklisted and permanently disconnected from the NeuroNode mesh network.`,
+
+        2: `QUARANTINE ACTIVE: Node ${ip} was the primary target of a ${attackType || 'network'} attack originating from ${targetIp || 'an unknown source'}. Anomaly score: ${scorePercent}%. All chat and file transfer capabilities have been temporarily suspended to prevent the attack from spreading through this node's connections. This is a protective measure — the user is a victim, not an attacker.`,
+
+        3: `COLLATERAL PROTECTION: Your account has been placed in Slow Chat mode because you recently communicated with ${targetIp || 'a compromised node'}. A ${attackType || 'malicious'} attack was detected on the network (score: ${scorePercent}%). As a precaution, your messaging is rate-limited to 1 message per 30 seconds and script-type files (.exe, .bat, .ps1, .js, .py) are temporarily blocked. Normal access will be restored when the threat is cleared.`
+    };
+    return templates[tier] || `Network security event detected affecting node ${ip}. Anomaly score: ${scorePercent}%.`;
+}
+
 
 // ─── MAIN EXPORT ────────────────────────────────────────────────────────────
 
@@ -196,5 +212,6 @@ function clearReportCache(ip) {
 
 module.exports = {
     generateThreatReport,
+    generateBlastRadiusReport,
     clearReportCache
 };

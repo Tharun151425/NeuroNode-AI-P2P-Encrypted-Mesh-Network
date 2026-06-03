@@ -259,19 +259,77 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* ─── Responsive ──────────────────────────────────────────────────────────── */
+/* ─── Responsive: 2×2 Tile Demo Layout ───────────────────────────────────── */
 
-@media (max-width: 768px) {
+/* Medium windows (sidebar narrow, labels hidden) */
+@media (max-width: 800px) {
   .app-sidebar {
-    width: 60px;
+    width: 200px;
+  }
+}
+
+/* Small windows (~960×540 per tile in 2×2 grid) */
+@media (max-width: 600px) {
+  .app-sidebar {
+    width: 56px;
   }
   .tab-label, .profile-details, .group-meta, .group-arrow {
     display: none;
   }
   .tab-btn {
-    padding: 12px;
+    padding: 12px 6px;
+    justify-content: center;
   }
   .profile-avatar {
     margin: 0 auto;
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+  }
+  .sidebar-footer {
+    padding: 6px;
+    justify-content: center;
+  }
+  .sidebar-footer .profile-info {
+    flex-direction: column;
+    gap: 4px;
+    align-items: center;
+  }
+  .sidebar-footer .profile-info .btn-icon {
+    margin-left: 0;
+    padding: 4px;
+  }
+  /* Keep connection status visible */
+  .sidebar-content > div:first-child {
+    padding: 4px 6px;
+  }
+  .sidebar-content > div:first-child span {
+    font-size: 0;
+  }
+  .sidebar-content > div:first-child span::first-letter {
+    font-size: 10px;
+  }
+  /* Main content adjustments */
+  .main-content {
+    min-width: 0;
+  }
+}
+
+/* Ultra-small (below 480px width) */
+@media (max-width: 480px) {
+  .app-sidebar {
+    width: 48px;
+  }
+  .tab-nav {
+    padding: 4px;
+    gap: 0;
+  }
+  .tab-btn {
+    padding: 10px 4px;
+  }
+  .tab-badge {
+    min-width: 14px;
+    height: 14px;
+    font-size: 8px;
   }
 }

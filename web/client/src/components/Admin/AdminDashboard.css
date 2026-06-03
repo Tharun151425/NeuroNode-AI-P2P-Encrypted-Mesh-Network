@@ -473,3 +473,91 @@
 .warning-row { background: rgba(245, 158, 11, 0.05) !important; }
 .text-warning-subtle { color: #f59e0b; }
 .text-danger { color: #ef4444; }
+
+/* ─── Blast Radius Section ───────────────────────────────────────────────── */
+
+.blast-radius-section {
+  border: 1px solid rgba(245, 158, 11, 0.2);
+}
+
+.blast-tier-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.blast-tier-card {
+  padding: 12px;
+  border-radius: 8px;
+  text-align: center;
+  transition: transform 0.2s;
+}
+.blast-tier-card:hover { transform: translateY(-2px); }
+
+.blast-tier-card.tier-1 {
+  background: linear-gradient(135deg, rgba(20,0,0,0.8), rgba(40,0,0,0.6));
+  border: 1px solid rgba(239,68,68,0.4);
+}
+.blast-tier-card.tier-2 {
+  background: rgba(239,68,68,0.08);
+  border: 1px solid rgba(239,68,68,0.2);
+}
+.blast-tier-card.tier-3 {
+  background: rgba(245,158,11,0.08);
+  border: 1px solid rgba(245,158,11,0.2);
+}
+.blast-tier-card.tier-4 {
+  background: rgba(234,179,8,0.05);
+  border: 1px solid rgba(234,179,8,0.15);
+}
+
+.blast-tier-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+.blast-tier-card.tier-1 .blast-tier-label { color: #ef4444; }
+.blast-tier-card.tier-2 .blast-tier-label { color: #fca5a5; }
+.blast-tier-card.tier-3 .blast-tier-label { color: #f59e0b; }
+.blast-tier-card.tier-4 .blast-tier-label { color: #eab308; }
+
+.blast-tier-count {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.blast-tier-desc {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* ─── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 900px) {
+  .admin-charts-row { grid-template-columns: 1fr; }
+  .admin-cards { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+  .blast-tier-cards { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 600px) {
+  .admin-dashboard { padding: 12px; }
+  .admin-header { margin-bottom: 16px; }
+  .admin-title h1 { font-size: 1.1rem; }
+  .stat-card { padding: 10px; }
+  .stat-card-value { font-size: 1.3rem; }
+  .admin-chart-card { padding: 12px; margin-bottom: 10px; }
+  .admin-chart-card h3 { font-size: 0.8rem; margin-bottom: 10px; }
+  .ml-status-bar { gap: 8px; padding: 6px 12px; font-size: 0.7rem; }
+  .hourly-chart { height: 80px; }
+  .traffic-log { max-height: 200px; }
+  .user-table { font-size: 0.75rem; }
+  .user-table th { font-size: 0.6rem; padding: 4px 6px; }
+  .user-table td { padding: 4px 6px; }
+  .threat-report-card { padding: 8px; }
+  .threat-report-body { font-size: 0.75rem; }
+}

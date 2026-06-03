@@ -1,522 +1,264 @@
-# NeuroNode: AI-Secured Local Mesh Network with ST-GNN Anomaly Detection
+# NeuroNode Architecture Update 4.0 — Full Overhaul
 
-## Problem Statement
-
-Build a **local-network-only** (no internet required) secure communication platform — a "Local Discord" — with integrated **Spatio-Temporal Graph Neural Network** anomaly detection. The system must detect and quarantine malicious network behaviour in real-time, be cross-platform (Windows + Fedora/Linux), and be complex enough for academic publication.
+This plan covers every bug, feature, and UI fix you described. It's organized into 7 work packages executed in dependency order.
 
 ---
 
-## Current State Assessment
-
-### ✅ What Already Works
-| Component | Status | Details |
-|---|---|---|
-| **Node.js Backend** | ✅ Complete | Express + Socket.IO + TCP server on port 5001 |
-| **ECDH Key Exchange** | ✅ Complete | secp256k1 curve, per-peer ephemeral keys |
-| **AES-256-GCM Encryption** | ✅ Complete | All chat + file chunks encrypted |
-| **Gzip Compression** | ✅ Complete | Smart extension-based skipping |
-| **SHA-256 Integrity** | ✅ Complete | Per-file hash verification |
-| **Heartbeat/Keepalive** | ✅ Complete | 10s ping/pong, auto-cleanup |
-| **Auto-Reconnect** | ✅ Complete | 3 attempts, 5s delay |
-| **ARP Network Scanner** | ✅ Complete | `local-devices` package, 10s cache |
-| **Prisma + SQLite DB** | ✅ Complete | Device, Message, FileTransfer models |
-| **React Frontend** | ✅ Scaffolded | Components exist but need wiring |
-| **Rate Limiting** | ✅ Complete | 100/min API, 20/min uploads |
-
-### ❌ What's Missing (Our Task)
-| Component | Status | Priority |
-|---|---|---|
-| **Groups/Channels** | ❌ Not started | P1 — Core Discord-like feature |
-| **Traffic Telemetry Logger** | ❌ Not started | P1 — Feeds the ML model |
-| **ST-GNN Model (GraphSAGE + LSTM)** | ❌ Not started | P1 — Core novel contribution |
-| **Virus Simulators (×3)** | ❌ Not started | P1 — Training data generation |
-| **Quarantine System** | ❌ Not started | P1 — Enforcement layer |
-| **Network Graph Visualization** | ❌ Not started | P2 — Visual selling point |
-| **Frontend Groups UI** | ❌ Not started | P2 — Discord-like channels |
-| **Cross-platform Setup Docs** | ❌ Not started | P2 — Linux/Fedora support |
-
----
-
-## Architecture Overview
-
-```mermaid
-graph TB
-    subgraph "Each Machine (Node)"
-        FE["React Frontend<br>:5173"] --> BE["Node.js Backend<br>:3001"]
-        BE --> TCP["TCP Server<br>:5001"]
-        BE --> DB["SQLite DB<br>(Prisma)"]
-        BE --> TEL["Telemetry Logger"]
-        TEL --> DB
-    end
-
-    subgraph "ML Pipeline (Python)"
-        TEL -->|"traffic_log.jsonl"| DS["Dataset Builder"]
-        DS --> TRAIN["ST-GNN Trainer<br>(PyTorch Geometric)"]
-        TRAIN --> MODEL["Trained Model<br>(.pt file)"]
-        MODEL --> INFER["Inference Server<br>:5050 (Flask)"]
-        INFER -->|"anomaly scores"| BE
-    end
-
-    subgraph "Virus Simulators (Python)"
-        V1["Worm Simulator"] -->|"rapid file spam"| TCP
-        V2["Stealth Exfiltrator"] -->|"encrypted blobs"| TCP
-        V3["DDoS Flooder"] -->|"connection flood"| TCP
-    end
-
-    TCP <-->|"Encrypted P2P"| TCP2["Other Nodes"]
-```
+## User Review Required
 
 > [!IMPORTANT]
-> **Key Design Decision — Hybrid Architecture:** The Node.js backend handles all networking + chat. The Python ML pipeline runs as a sidecar Flask server on port 5050. The backend polls it every 5 seconds for anomaly scores. This keeps the existing codebase intact while adding real ML.
+> **Admin Route**: The plan moves Network Graph + Admin Dashboard behind `/admin` with a login wall. Regular users will ONLY see Chat + Groups tabs. This means during the demo, you'll need one browser window logged into `/admin` separately.
 
 > [!IMPORTANT]
-> **Fully Offline:** SQLite replaces Supabase PostgreSQL. The Prisma schema already uses `file:./dev.db`. No internet needed. ARP scanning + UDP broadcast discovery works on any LAN/hotspot.
+> **Slow Chat Timers**: The plan uses 30-second slow chat cooldown for demo purposes (not real hours). You can change this before your defense. Quarantine duration for Ross = 60s, 1st contacts = 45s for demo.
 
----
-
-## Open Questions
-
-> [!IMPORTANT]
-> **Q1: Group System Scope** — Do you want full Discord-like groups (multiple channels, admin roles, permissions), or simpler "chat rooms" where any user can create a room and others join? I'll default to **simpler chat rooms** unless you say otherwise — it's more achievable and still looks impressive.
-
-> [!IMPORTANT]  
-> **Q2: Phone Support** — You mentioned phone users. The web UI already works on phone browsers over the same WiFi. But phones can't run the Node.js server natively. Options:
-> - **(A) Phone as client only:** Phone opens `http://<laptop-ip>:5173` in browser — chat/file works, but the laptop runs the server.
-> - **(B) Full phone node:** Requires wrapping in a React Native or Capacitor shell — adds weeks of work.
-> I'll default to **(A)** since it works today with zero extra code.
-
-> [!IMPORTANT]
-> **Q3: Model Training Duration** — The ST-GNN needs ~1-2 hours of training on a decent GPU (or 4-6 hours CPU-only). Are you OK with CPU-only training, or do you have a CUDA GPU available?
+> [!WARNING]
+> **Database Migration**: Adding new fields (`blastRadiusTier`, `slowChatUntil`, `blacklisted`, `blacklistReason`) to the Prisma schema requires a migration. I'll run `npx prisma db push` which will apply it non-destructively.
 
 ---
 
 ## Proposed Changes
 
-### Phase 1: Backend — Groups & Telemetry
+### Work Package 1 — WebSocket Online/Offline Desync Fix
+
+**Root Cause**: When a user reconnects (page reload, tab switch), the old socket disconnects and emits `device:offline`, but the new socket's `register` event sets them online again. The race condition means other clients sometimes get `offline` AFTER the `online` event, showing users as permanently offline.
+
+#### [MODIFY] [index.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/index.js)
+- Fix `register` handler: Before adding a new socket, if the user already has an entry in `webClients`, disconnect the OLD socket first (don't emit `device:offline` for it — it's a reconnect, not a real disconnect)
+- Fix `disconnect` handler: Add a 2-second grace period before broadcasting `device:offline`. If the same virtualIp re-registers within 2s, cancel the offline broadcast
+- Add `device:status_sync` event: When a new client connects, send them the full current online user list so they don't rely on incremental events
+
+#### [MODIFY] [useDevices.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/hooks/useDevices.js)
+- Listen for new `device:status_sync` event to get authoritative online list on connect
+- On receiving `device:online`/`device:offline`, update local state immediately (no race)
 
 ---
 
-#### [MODIFY] [schema.prisma](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/prisma/schema.prisma)
+### Work Package 2 — Group Chat Reactivity
 
-Add `Group`, `GroupMember`, and `TrafficEvent` models:
+**Problem**: Name changes, new members, invites require page reload. Need real-time socket events.
 
-```prisma
-model Group {
-  id          String         @id @default(uuid())
-  name        String         @unique
-  createdBy   String         // Device ID of creator
-  createdAt   DateTime       @default(now())
-  members     GroupMember[]
-  messages    GroupMessage[]
-}
+#### [MODIFY] [index.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/index.js)
+- In `profile:update` handler, also emit `group:member_updated` to all groups the user belongs to
+- In group invite acceptance (routes/groups.js), emit `group:member_joined` via io
 
-model GroupMember {
-  id        String   @id @default(uuid())
-  groupId   String
-  deviceId  String
-  group     Group    @relation(fields: [groupId], references: [id])
-  device    Device   @relation(fields: [deviceId], references: [id])
-  joinedAt  DateTime @default(now())
-  @@unique([groupId, deviceId])
-}
+#### [MODIFY] [groups.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/routes/groups.js)
+- After invite acceptance: emit `group:member_joined` with member details
+- After group rename: emit `group:updated` with new name  
+- After invite sent: emit `group:invite` to the target user's socket
 
-model GroupMessage {
-  id           String   @id @default(uuid())
-  groupId      String
-  fromDeviceId String
-  group        Group    @relation(fields: [groupId], references: [id])
-  fromDevice   Device   @relation(fields: [fromDeviceId], references: [id])
-  type         String   // "chat" | "file" | "system"
-  text         String
-  timestamp    DateTime @default(now())
-}
-
-model TrafficEvent {
-  id            String   @id @default(uuid())
-  sourceIp      String
-  destIp        String
-  eventType     String   // "chat" | "file_start" | "file_chunk" | "connect" | "disconnect"
-  payloadSize   Int      @default(0)
-  fileExtension String?
-  entropy       Float?   // Shannon entropy of payload (high = encrypted/obfuscated)
-  frequency     Float?   // Messages per second from this source in last window
-  timestamp     DateTime @default(now())
-  flagged       Boolean  @default(false)
-  anomalyScore  Float?   // 0.0 - 1.0, set by ML inference
-}
-```
-
-#### [NEW] [groups.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/server/routes/groups.js)
-
-REST API for group management:
-- `POST /api/groups` — Create group
-- `GET /api/groups` — List all groups
-- `POST /api/groups/:id/join` — Join group
-- `POST /api/groups/:id/leave` — Leave group
-- `POST /api/groups/:id/message` — Send message to group (broadcasts to all members)
-- `GET /api/groups/:id/messages` — Get group message history
-
-#### [NEW] [telemetryLogger.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/server/services/telemetryLogger.js)
-
-Hooks into `tcpEvents` to log every network event into `TrafficEvent` table + append to `traffic_log.jsonl` file. Computes:
-- **Payload entropy** (Shannon entropy of raw bytes — high entropy = encrypted/obfuscated malware)
-- **Frequency** (rolling window: messages per second from each IP)
-- **File extension risk score** (`.exe`/`.bat`/`.ps1` = high risk)
-
-#### [MODIFY] [tcpManager.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/server/services/tcpManager.js)
-
-- Emit `telemetry:event` on every message send/receive with metadata (type, size, source IP, dest IP)
-- Add group message broadcast support (fan-out to all group members' TCP connections)
-- Add `quarantine(ip)` function: drops TCP connection, adds IP to blocklist, rejects future connection attempts
-
-#### [NEW] [anomalyBridge.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/server/services/anomalyBridge.js)
-
-Polls the Python inference server (`http://localhost:5050/predict`) every 5 seconds with latest traffic snapshot. Receives anomaly scores per node. If score > 0.9 → triggers quarantine.
-
-#### [MODIFY] [index.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/server/index.js)
-
-- Mount `/api/groups` routes
-- Wire up `telemetryLogger` event listeners
-- Start `anomalyBridge` polling loop
-- Add Socket.IO events: `quarantine:alert`, `group:message`, `group:update`
+#### [MODIFY] [useGroups.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/hooks/useGroups.js)
+- Add listener for `group:updated` to update group name/description in state without reload
+- Add listener for `group:member_updated` to refresh member list
 
 ---
 
-### Phase 2: ML Pipeline (Python)
+### Work Package 3 — Admin Portal & Authentication
+
+**Goal**: Regular users see ONLY Chat + Groups. Network Graph + Admin Dashboard behind protected `/admin` with password auth.
+
+#### [MODIFY] [App.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/App.jsx)
+- Remove `network` and `admin` tabs for non-admin users entirely (currently `network` is visible to everyone)
+- Add new route-based logic: if URL is `/admin`, show `AdminPortal` component with login gate
+- Regular users: only `chat` and `groups` tabs visible
+
+#### [NEW] [AdminLogin.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Admin/AdminLogin.jsx)
+- Full-screen login component for `/admin` route
+- Password field with `admin123` hardcoded check
+- Recovery hash input: if user enters the recovery hash, bypass password
+- Store admin session in `sessionStorage` (not localStorage — clears on tab close)
+- Styled with the existing cyber-glass aesthetic
+
+#### [NEW] [AdminPortal.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Admin/AdminPortal.jsx)
+- Protected wrapper: if not admin-authenticated, show `AdminLogin`
+- Contains tabs for: Network Graph, Admin Dashboard
+- Separate from the main chat UI
+
+#### [NEW] [.secrets](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/.secrets)
+- Contains the recovery hash (e.g., `ADMIN_RECOVERY_HASH=neuronode-recovery-a7f3b2c1d4e5`)
+
+#### [MODIFY] [index.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/index.js)
+- Add `POST /api/admin/login` route: validates password `admin123` or recovery hash
+- Add `GET /api/admin/recovery-hash` route: returns hash from `.secrets` file (for server-side validation)
+- Serve the admin portal at `/admin` SPA route
 
 ---
 
-#### [NEW] `ml/` directory structure
+### Work Package 4 — Simulator Overhaul (Hacker Node)
+
+**Goal**: Simulator connects as a VISIBLE node with a suspicious human name, appears on the graph, sends real messages/files to the target, gets caught by ML and blacklisted.
+
+#### [MODIFY] [simulate_virus_worm.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/ml/simulators/simulate_virus_worm.py)
+- Pick random name from list: `["Cipher", "ZeroDay", "Ph4nt0m", "DarkByte", "N3tWr4ith", "ShadowPulse", "V0rt3x", "Gh0stShell", "ByteReaper", "NullPtr"]`
+- Generate a proper `virtualIp` using `usernameToVirtualIp()` logic (MD5 hash of name)
+- Register as a REAL client (not phantom): emit `register` with the hacker name
+- Instead of `simulator:telemetry`, send real `chat:send` messages (spam) AND `file:send` events to the target user
+- The hacker node will naturally appear on the network graph as a connected peer
+- After ~25 messages at machine speed, the ML engine will flag the hacker
+
+#### [MODIFY] [index.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/index.js)
+- Remove the phantom registration block for the new hacker naming scheme (hacker names won't start with `worm-sim`)
+- Keep blocking `worm-sim-*` prefix but allow normal names through
+
+---
+
+### Work Package 5 — 4-Tier Blast Radius & Enforcement (THE CORE FEATURE)
+
+This is the cascading enforcement system. When ML detects the hacker:
 
 ```
-ml/
-├── requirements.txt          # torch, torch-geometric, flask, numpy, pandas, scikit-learn
-├── dataset_builder.py        # Reads traffic_log.jsonl → graph snapshots
-├── model.py                  # ST-GNN architecture (GraphSAGE + LSTM + Classifier)
-├── train.py                  # Training loop with metrics logging
-├── inference_server.py       # Flask server on :5050
-├── utils/
-│   ├── graph_builder.py      # Converts traffic events → PyG Data objects
-│   └── entropy.py            # Shannon entropy calculator
-└── trained_models/           # Saved .pt files after training
+Tier 1: HACKER (source) → BLACKLISTED (black node, kicked)
+Tier 2: TARGET (e.g. Ross) → QUARANTINED (red node, chat locked)
+Tier 3: 1st CONTACTS of target → SLOW CHAT (yellow node, rate limited)
+Tier 4: 2nd CONTACTS → WARNING (green but sees yellow contacts as compromised)
 ```
 
-#### [NEW] [model.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/model.py)
+#### [MODIFY] [schema.prisma](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/prisma/schema.prisma)
+- Add to `Device` model:
+  - `blacklisted Boolean @default(false)`
+  - `blacklistReason String?`
+  - `blastRadiusTier Int? // 1=blacklisted, 2=quarantined, 3=slowchat, 4=warning`
+  - `slowChatUntil DateTime?`
+  - `quarantineUntil DateTime?`
+  - `threatSummary String? // LLM-generated summary for popups`
 
-The core ST-GNN model:
+#### [MODIFY] [anomalyBridge.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/services/anomalyBridge.js)
+- **Smart Thresholds**: Raise `ANOMALY_THRESHOLD` to 0.85. Add burst detection:
+  - Track timestamps per IP. If 20+ events in under 3 seconds = machine speed → flag
+  - If 10 events with 1+ second gaps = human speed → don't flag
+  - File transfers of scripts (.exe, .bat, .ps1) at high rate → flag immediately
+- **Blast Radius Cascade** in `handleQuarantine()`:
+  1. **Identify the HACKER** (source of spoofed telemetry): Blacklist them (Tier 1)
+     - Set `blacklisted=true`, `blastRadiusTier=1`
+     - Emit `enforcement:blacklisted` with pulsing black/red glow data
+     - Kick from network
+  2. **Identify the TARGET** (Ross): Quarantine them (Tier 2)
+     - Set `isQuarantined=true`, `blastRadiusTier=2`, `quarantineUntil=now+12h`
+     - Emit `enforcement:quarantined` with chat-lock popup data
+     - Generate LLM summary and store in `threatSummary`
+  3. **Find 1st CONTACTS** (anyone who chatted with Ross in last 5 min): Slow Chat (Tier 3)
+     - Set `blastRadiusTier=3`, `slowChatUntil=now+6h`
+     - Emit `enforcement:slow_chat` with rate limit config + LLM summary popup
+  4. **Find 2nd CONTACTS** (contacts of 1st contacts): Warning (Tier 4)
+     - Set `blastRadiusTier=4`
+     - Emit `enforcement:warning` with "this contact was compromised" info
 
-```python
-class SpatioTemporalGNN(nn.Module):
-    """
-    Spatio-Temporal Graph Neural Network for network anomaly detection.
-    
-    Architecture:
-    1. GraphSAGE layers — aggregate neighbor features (spatial)
-    2. LSTM layer — capture temporal patterns across graph snapshots
-    3. Attention layer — weight important time steps
-    4. Classifier — binary anomaly score per node
-    """
-    def __init__(self, node_feat_dim=8, edge_feat_dim=5, hidden_dim=64, 
-                 lstm_hidden=32, num_heads=4, num_classes=1):
-        # GraphSAGE (2 layers)
-        self.conv1 = SAGEConv(node_feat_dim, hidden_dim)
-        self.conv2 = SAGEConv(hidden_dim, hidden_dim)
-        
-        # Temporal: LSTM over T graph snapshots  
-        self.lstm = nn.LSTM(hidden_dim, lstm_hidden, batch_first=True, num_layers=2)
-        
-        # Multi-head attention for temporal weighting
-        self.attention = nn.MultiheadAttention(lstm_hidden, num_heads)
-        
-        # Classifier head
-        self.classifier = nn.Sequential(
-            nn.Linear(lstm_hidden, 16),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(16, num_classes),
-            nn.Sigmoid()
-        )
-```
+#### [MODIFY] [index.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/index.js)
+- **Chat enforcement**: In `chat:send` handler:
+  - If sender is blacklisted → reject message, emit error "BLACKLISTED"
+  - If sender is quarantined → reject message, emit error "Your account is quarantined"
+  - If sender is in slow chat → rate limit: max 1 message per 30 seconds, block script files
+- **File enforcement**: In `file:send` handler:
+  - If sender in slow chat → block `.exe`, `.bat`, `.ps1`, `.cmd`, `.js`, `.py`, `.sh` files
+  - Allow only safe files: `.pdf`, `.png`, `.jpg`, `.txt`, `.docx`
 
-**Node Features (8 dims):**
-1. Messages sent (count in window)
-2. Messages received (count in window)  
-3. Bytes sent (total in window)
-4. Bytes received (total in window)
-5. Unique peers contacted
-6. Average payload entropy
-7. File transfer count
-8. Failed connection attempts
+#### [NEW] [useEnforcement.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/hooks/useEnforcement.js)
+- Listen for `enforcement:*` socket events
+- Store local enforcement state: `{ tier, slowChatUntil, quarantineUntil, summary }`
+- Expose `isBlacklisted`, `isQuarantined`, `isSlowChat`, `enforcementSummary`
+- Provide cooldown timer for slow chat (countdown until next message allowed)
 
-**Edge Features (5 dims):**
-1. Message count between nodes
-2. Total bytes transferred
-3. Average file size
-4. Dangerous extension ratio (`.exe`/`.bat`/`.ps1` as fraction)
-5. Max payload entropy
+#### [NEW] [EnforcementPopup.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/common/EnforcementPopup.jsx)
+- Modal popup that appears based on enforcement tier:
+  - **Tier 2 (Quarantined)**: Red overlay — "Your account is quarantined due to a detected attack. Chat disabled for security." + LLM summary
+  - **Tier 3 (Slow Chat)**: Yellow banner — "Your account is in Slow Chat mode due to network compromise. Limited to 1 message per 30s. Script files blocked." + LLM summary of what happened
+  - **Tier 4 (Warning)**: Small yellow badge on contacts — "This user was recently compromised"
 
-#### [NEW] [dataset_builder.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/dataset_builder.py)
+#### [MODIFY] [NetworkGraph.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/NetworkGraph/NetworkGraph.jsx)
+- **Tier 1 visual**: Black node fill with pulsing red/white glow animation. Click shows "BLACKLISTED — Threat Actor"
+- **Tier 2 visual**: Bright red node. Click shows "QUARANTINED — Under Attack" + summary
+- **Tier 3 visual**: Yellow node with ⚠ exclamation. Click shows "SLOW CHAT — Collateral Damage" + summary
+- **Tier 4 visual**: Green node but contacts of Tier 3 shown with yellow border
+- Update `getNodeColor()` and legend to include black/blacklisted tier
 
-Reads `traffic_log.jsonl`, creates sliding-window graph snapshots (30-second windows, 5-second stride). Each snapshot becomes a PyG `Data` object with node features, edge features, edge indices, and labels.
-
-#### [NEW] [train.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/train.py)
-
-Training loop:
-- Binary cross-entropy loss with class weighting (malicious events are rare)
-- Adam optimizer, lr=0.001 with ReduceLROnPlateau
-- 80/20 train/val split
-- Logs accuracy, precision, recall, F1 per epoch
-- Saves best model to `trained_models/stgnn_best.pt`
-- Targets: **≥95% F1** on validation set
-
-#### [NEW] [inference_server.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/inference_server.py)
-
-Flask API on `:5050`:
-- `POST /predict` — accepts JSON traffic snapshot, returns per-node anomaly scores
-- `GET /health` — model loaded status
-- `GET /model-info` — architecture summary, training metrics
-- Loads `stgnn_best.pt` on startup
+#### [MODIFY] [NetworkGraph.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/NetworkGraph/NetworkGraph.css)
+- Add `@keyframes blacklistPulse` — alternating black/red/white glow
+- Add `.blacklisted-node` styles with the pulsing animation
 
 ---
 
-### Phase 3: Virus Simulators
+### Work Package 6 — xAI Pipeline Fix & Anomaly Bar UI
+
+#### [MODIFY] [anomalyBridge.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/services/anomalyBridge.js)
+- Ensure `generateThreatReport()` is called with proper feature vectors (currently may get empty objects)
+- Store the generated report in `device.threatSummary` field
+- Emit `anomaly:threat_report` with the full LLM text, not just metadata
+
+#### [MODIFY] [xaiReportGenerator.js](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/server/services/xaiReportGenerator.js)
+- Add blast-radius-specific templates: one for hacker, one for quarantined target, one for 1st contacts
+- Ensure `GEMINI_API_KEY` from `.env` is loaded via `require('dotenv').config()`
+
+#### [MODIFY] [AdminDashboard.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Admin/AdminDashboard.jsx)
+- Fix threat report rendering: ensure `threatReport` string is always displayed when present
+- Add dedicated "Blast Radius" section showing the cascade visually
+
+#### Anomaly Bar Fix
+- **Root cause**: The `score-bar` CSS `width` is set correctly but the bar has no visible height or the container is too narrow
+- Fix in [NetworkGraph.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/NetworkGraph/NetworkGraph.css):
+  - Ensure `.score-bar-container` has explicit dimensions and visible background
+  - Add color stages: Green (0-30%) → Yellow (31-60%) → Orange (61-89%) → Red (90%+)
+- Fix in [AdminDashboard.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Admin/AdminDashboard.css):
+  - Same color staging for `.inline-score-bar`
 
 ---
 
-#### [NEW] [simulate_virus_worm.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/simulators/simulate_virus_worm.py)
+### Work Package 7 — Responsive UI for 4-Screen Demo
 
-**"The Spreader"** — Simulates a worm that:
-- Connects to the Node.js TCP server via raw socket
-- Performs ECDH handshake (to bypass encryption check)
-- Rapidly sends hundreds of small `.bat`/`.exe`/`.ps1` files to all connected peers
-- Generates random binary payloads with artificially low entropy (mimicking packed executables)
-- Rate: 50+ file_start messages per second (extremely abnormal)
+**Goal**: UI must look clean when tiled in a 2×2 grid on one screen (~960×540 per window).
 
-#### [NEW] [simulate_virus_stealth.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/simulators/simulate_virus_stealth.py)
+#### [MODIFY] [App.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/App.css)
+- Add breakpoints for small windows:
+  - `@media (max-width: 600px)`: Sidebar collapses to icon-only (48px wide)
+  - `@media (max-width: 480px)`: Ultra-compact mode
+- Tab labels hidden at small widths, only icons shown
+- Profile details hidden, only avatar shown
+- Unread badge remains visible at all sizes
 
-**"The Exfiltrator"** — Simulates advanced persistent threat:
-- Connects normally, sends legitimate-looking chat messages for 60 seconds
-- Then sends very large (5-50MB) encrypted blob files at irregular intervals
-- High Shannon entropy payloads (mimicking encrypted stolen data)
-- Sends only to one specific "drop server" IP
-- Low frequency but massive payload — designed to evade simple rate-based detection
+#### [MODIFY] [Sidebar.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Sidebar/Sidebar.css) + [DeviceCard.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Sidebar/DeviceCard.css)
+- Device cards collapse to avatar + unread badge at narrow widths
+- Section titles hidden below 600px
 
-#### [NEW] [simulate_virus_ddos.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/simulators/simulate_virus_ddos.py)
+#### [MODIFY] [ChatInput.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Chat/ChatInput.css) + [MessageBubble.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Chat/MessageBubble.css)
+- Message bubbles: `word-wrap: break-word`, max-width 85%
+- Chat input: compact padding at narrow widths
+- File attachment button icons only at narrow widths
 
-**"The Flooder"** — Simulates DDoS attack:
-- Opens 50+ simultaneous TCP connections
-- Sends malformed/garbage JSON payloads
-- Rapid connect/disconnect cycles
-- Sends oversized chat messages (10KB+ per message)
-- Goal: overwhelm the server's event loop
+#### [MODIFY] [NetworkGraph.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/NetworkGraph/NetworkGraph.css)
+- Status bar: shrink font, tighter padding at narrow widths
+- Node info panel: reduce width, smaller text
+- Legend: horizontal layout at narrow widths
 
-#### [NEW] [generate_training_data.py](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/ml/simulators/generate_training_data.py)
-
-Orchestrates data collection:
-1. Runs the Node.js server
-2. Starts 3-5 "normal" client simulators (send chat every 5-15 seconds, occasional small files)
-3. After 5 minutes of normal traffic, launches each virus simulator for 2 minutes each
-4. Labels the resulting `traffic_log.jsonl` with ground truth (which IPs were attackers)
-5. Repeats for multiple sessions to build a robust dataset (~10,000+ traffic events)
-
----
-
-### Phase 4: Frontend — Groups + Network Graph + Quarantine UI
-
----
-
-> [!NOTE]
-> I will **NOT** redesign the existing frontend components (Sidebar, Chat, DeviceInfo, etc.). I'll add new components alongside them and integrate into the existing App layout.
-
-#### [NEW] `src/components/Groups/` 
-
-- **GroupList.jsx** — Left sidebar section showing available groups with member count
-- **GroupChat.jsx** — Group chat window (reuses MessageBubble)
-- **CreateGroupModal.jsx** — Modal to create new group
-
-#### [NEW] `src/components/NetworkGraph/`
-
-- **NetworkGraph.jsx** — Full-screen live network topology visualization using **D3.js force-directed graph**
-  - Nodes = devices (color-coded: green=normal, yellow=suspicious, red=quarantined)
-  - Edges = active connections (thickness = traffic volume)
-  - Animated particle flow along edges showing data transfer
-  - Click a node → see its anomaly score, traffic stats
-  - Quarantined nodes pulse with red glow
-
-#### [NEW] `src/components/Quarantine/`
-
-- **QuarantineAlert.jsx** — Full-width alert banner when a node is quarantined
-- **QuarantineBadge.jsx** — Red badge on quarantined device cards
-- **AppealButton.jsx** — "False Positive? Appeal to Admin" button for quarantined users
-
-#### [MODIFY] [App.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/client/src/App.jsx)
-
-- Add tab navigation: **Chat** | **Groups** | **Network** (graph view)
-- Wire quarantine alerts from Socket.IO
-- Add network graph view as a full page
-
-#### [MODIFY] [Sidebar.jsx](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/web/client/src/components/Sidebar/Sidebar.jsx)
-
-- Add "Groups" section below devices
-- Show quarantine status on device cards (red border + ⚠️ icon)
-
----
-
-### Phase 5: Cross-Platform & Documentation
-
----
-
-#### [NEW] [README.md](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/README.md)
-
-Comprehensive setup guide:
-
-```markdown
-## Quick Start (Any OS)
-
-### Prerequisites
-- Node.js ≥18
-- Python ≥3.9
-- pip
-
-### 1. Backend Setup
-cd web
-npm install
-npx prisma generate
-npx prisma db push
-npm run dev
-
-### 2. ML Pipeline Setup
-cd ml
-pip install -r requirements.txt
-python inference_server.py    # Starts on :5050
-
-### 3. Frontend Setup  
-cd web/client
-npm install
-npm run dev                   # Opens on :5173
-
-### 4. Open in browser
-http://localhost:5173          # Your machine
-http://<your-lan-ip>:5173     # Other devices on same network
-
-### Training the Model
-# Step 1: Generate training data (run server first)
-python ml/simulators/generate_training_data.py
-
-# Step 2: Train the ST-GNN
-python ml/train.py
-
-# Step 3: Restart inference server to load new model
-python ml/inference_server.py
-```
-
-#### [NEW] [setup_fedora.sh](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/setup_fedora.sh)
-
-One-command setup script for Fedora/Linux:
-```bash
-#!/bin/bash
-# Install Node.js, Python, pip
-sudo dnf install -y nodejs python3 python3-pip
-npm install --prefix web
-pip3 install -r ml/requirements.txt
-cd web && npx prisma generate && npx prisma db push
-echo "✅ Setup complete! Run: npm run dev (in web/) and python ml/inference_server.py"
-```
-
-#### [NEW] [setup_windows.bat](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NPS%20LAB/setup_windows.bat)
-
-Equivalent for Windows.
-
----
-
-## File Change Summary
-
-| Action | File | Component |
-|---|---|---|
-| MODIFY | `prisma/schema.prisma` | Add Group, GroupMember, GroupMessage, TrafficEvent |
-| MODIFY | `server/index.js` | Mount groups routes, telemetry, anomaly bridge |
-| MODIFY | `server/services/tcpManager.js` | Telemetry events, quarantine, group broadcast |
-| NEW | `server/routes/groups.js` | Group CRUD + messaging API |
-| NEW | `server/services/telemetryLogger.js` | Traffic event logging + entropy |
-| NEW | `server/services/anomalyBridge.js` | Python ML server bridge |
-| NEW | `ml/model.py` | ST-GNN (GraphSAGE + LSTM + Attention) |
-| NEW | `ml/dataset_builder.py` | Traffic → graph snapshots |
-| NEW | `ml/train.py` | Training loop |
-| NEW | `ml/inference_server.py` | Flask :5050 API |
-| NEW | `ml/requirements.txt` | Python dependencies |
-| NEW | `ml/utils/graph_builder.py` | PyG Data construction |
-| NEW | `ml/utils/entropy.py` | Shannon entropy calc |
-| NEW | `ml/simulators/simulate_virus_worm.py` | Worm attack simulator |
-| NEW | `ml/simulators/simulate_virus_stealth.py` | Stealth exfiltration simulator |
-| NEW | `ml/simulators/simulate_virus_ddos.py` | DDoS flood simulator |
-| NEW | `ml/simulators/generate_training_data.py` | Orchestrated data generation |
-| MODIFY | `client/src/App.jsx` | Add tabs, quarantine wiring |
-| MODIFY | `client/src/components/Sidebar/Sidebar.jsx` | Groups section, quarantine badges |
-| NEW | `client/src/components/Groups/*` | Group UI components |
-| NEW | `client/src/components/NetworkGraph/*` | D3.js live topology |
-| NEW | `client/src/components/Quarantine/*` | Alert + appeal UI |
-| NEW | `README.md` | Full setup documentation |
-| NEW | `setup_fedora.sh` | Linux one-click setup |
-| NEW | `setup_windows.bat` | Windows one-click setup |
-
----
-
-## Why This Is Novel (Paper Selling Points)
-
-1. **Spatio-Temporal GNN on Live Local Network** — Not just static graph analysis. The LSTM captures temporal attack patterns that static models miss (e.g., slow exfiltration vs. sudden worm outbreaks).
-
-2. **Real Adversarial Training** — The 3 virus simulators generate realistic attack traffic on a real TCP mesh network, not synthetic CSV files. The model trains on actual network behavior.
-
-3. **Zero-Internet Architecture** — Everything runs on a local network with no cloud dependency. SQLite, LAN discovery, TCP mesh. This is rare in published systems.
-
-4. **Integrated Quarantine with Human-in-the-Loop** — The appeal system creates a feedback loop where false positives improve the model — a form of online learning rarely seen in anomaly detection papers.
-
-5. **Multi-Head Attention on Temporal Sequences** — Beyond basic LSTM, the attention mechanism lets the model learn which time windows matter most for detecting different attack types.
+#### [MODIFY] [AdminDashboard.css](file:///c:/Users/tharu/Music/Nuclear%20Launch%20Codes/NeuroNode/web/client/src/components/Admin/AdminDashboard.css)
+- Stat cards: `minmax(120px, 1fr)` for narrower grid
+- Charts row: single column at `max-width: 900px`
+- Tables: horizontal scroll with sticky first column
 
 ---
 
 ## Verification Plan
 
 ### Automated Tests
-```bash
-# 1. Backend starts without errors
-cd web && npm run dev
-
-# 2. Prisma schema pushes cleanly
-npx prisma db push
-
-# 3. ML model trains to completion
-cd ml && python train.py  # Should reach >95% F1
-
-# 4. Inference server responds
-curl http://localhost:5050/health
-
-# 5. Virus simulators connect and generate traffic
-python ml/simulators/simulate_virus_worm.py --target 127.0.0.1 --duration 30
-
-# 6. Frontend loads and shows network graph
-# → Browser test at http://localhost:5173
-```
+1. Start the server: `cd web && npm start`
+2. Start the ML inference server: `cd ml && python inference_server.py --port 5050`
+3. Open 4 browser windows in a 2×2 grid:
+   - **Top-left**: Admin Portal (`/admin`, login with `admin123`)
+   - **Top-right**: Ross (target user)
+   - **Bottom-left**: Hacker (will appear when simulator runs)
+   - **Bottom-right**: Mallory (1st contact of Ross)
+4. Send a message from Mallory → Ross (establishes 1st contact)
+5. Run the simulator: `python ml/simulators/simulate_virus_worm.py --server http://localhost:3001 --target-user user-edeee8f9 --duration 15`
+6. Watch the cascade:
+   - Hacker node appears on graph, sends ~25 messages
+   - ML flags hacker → blacklisted (black node with red glow)
+   - Ross → quarantined (red node, chat locked)
+   - Mallory → slow chat (yellow node, rate limited)
+   - Admin dashboard shows LLM threat report
+   - All popups display with summaries
 
 ### Manual Verification
-1. Open 2 browser tabs on same machine → both see each other as devices
-2. Create a group → send messages → verify they appear in both tabs
-3. Run a virus simulator → verify:
-   - Red node appears in Network Graph
-   - Quarantine alert banner shows
-   - Quarantined device disconnected from TCP
-4. Click "Appeal" → verify admin notification
-5. Share project folder with Linux friend → run `setup_fedora.sh` → verify it works
-
----
-
-## Execution Order
-
-I'll implement in this order to keep things working at each step:
-
-1. **Phase 1A** — Schema + Telemetry Logger (backend foundation)
-2. **Phase 1B** — Groups API + quarantine logic
-3. **Phase 2** — ML pipeline (model + training + inference server)
-4. **Phase 3** — Virus simulators + training data generation
-5. **Phase 4** — Frontend (network graph, groups UI, quarantine alerts)
-6. **Phase 5** — Cross-platform docs + setup scripts
+- Verify online/offline status syncs correctly across all 4 windows
+- Verify group chat name changes appear without reload
+- Verify anomaly bars show correct colors (green/yellow/orange/red)
+- Verify responsive layout works in 2×2 tile configuration
+- Verify admin login with `admin123` and recovery hash
+- Verify regular users cannot see Network or Admin tabs

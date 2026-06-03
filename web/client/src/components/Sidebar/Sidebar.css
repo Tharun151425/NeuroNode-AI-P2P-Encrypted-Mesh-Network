@@ -52,3 +52,26 @@
 }
 
 .mt-4 { margin-top: var(--space-4); }
+
+/* ─── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 600px) {
+  .sidebar-inner {
+    padding: 2px;
+  }
+  .section-title {
+    display: none;
+  }
+  .device-section {
+    margin-bottom: var(--space-1);
+  }
+  .empty-section {
+    font-size: 0;
+    padding: 4px;
+  }
+  .empty-section::after {
+    content: '—';
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+}

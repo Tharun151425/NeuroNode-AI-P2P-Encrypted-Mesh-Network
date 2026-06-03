@@ -173,8 +173,7 @@ class SpatioTemporalGNN(nn.Module):
             nn.Linear(lstm_hidden, 16),
             nn.ELU(),
             nn.Dropout(dropout * 0.5),
-            nn.Linear(16, 1),
-            nn.Sigmoid()
+            nn.Linear(16, 1)
         )
         
         self._init_weights()
@@ -255,7 +254,8 @@ class SpatioTemporalGNN(nn.Module):
             h = h.unsqueeze(1)
             lstm_out, _ = self.lstm(h)
             final = lstm_out[:, -1, :]
-            predictions = self.classifier(final)
+            logits = self.classifier(final)
+            predictions = torch.sigmoid(logits)
         return predictions
 
 

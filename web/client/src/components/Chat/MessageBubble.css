@@ -273,3 +273,37 @@
   background: rgba(255,255,255,0.1);
   color: var(--text-primary);
 }
+
+/* ─── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 700px) {
+  .message-bubble {
+    max-width: 85%;
+    padding: 8px 10px;
+  }
+  .message-text {
+    font-size: 0.85rem;
+    word-break: break-word;
+    overflow-wrap: break-word;
+  }
+  .message-sender-name {
+    font-size: 0.7rem;
+  }
+  .message-time {
+    font-size: 0.6rem;
+  }
+  .file-name {
+    max-width: 150px;
+  }
+}
+
+@media (max-width: 480px) {
+  .message-bubble {
+    max-width: 90%;
+    min-width: 80px;
+    padding: 6px 8px;
+  }
+  .message-text {
+    font-size: 0.8rem;
+  }
+}

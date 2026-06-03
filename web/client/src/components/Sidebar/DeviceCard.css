@@ -104,3 +104,37 @@
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.1); }
 }
+
+/* ─── Responsive: Compact mode for narrow sidebar ────────────────────────── */
+
+@media (max-width: 600px) {
+  .device-card {
+    padding: 6px;
+    gap: 0;
+    justify-content: center;
+  }
+  .device-card-info {
+    display: none;
+  }
+  .device-avatar {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
+  .device-card-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  .unread-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    font-size: 9px;
+    padding: 0 4px;
+  }
+  .device-card.active {
+    border-left-width: 2px;
+  }
+}

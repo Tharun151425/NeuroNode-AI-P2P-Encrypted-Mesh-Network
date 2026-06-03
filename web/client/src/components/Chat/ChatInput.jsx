@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import './ChatInput.css';
 import { FileUploadStatus } from './FileUploadStatus';
-import { Paperclip, Send, ClipboardPaste, EyeOff, Clock, X } from 'lucide-react';
+import { Paperclip, Send, ClipboardPaste, EyeOff, Clock, X, Lock, AlertTriangle } from 'lucide-react';
 
 const EXPIRY_OPTIONS = [
   { label: 'No expiry', value: 0 },
@@ -12,7 +12,7 @@ const EXPIRY_OPTIONS = [
   { label: '1 week', value: 604800 },
 ];
 
-export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile, onSendBatchFiles, uploadStatus, onClearUploadStatus }) => {
+export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile, onSendBatchFiles, uploadStatus, onClearUploadStatus, enforcement }) => {
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isSpoiler, setIsSpoiler] = useState(false);
@@ -21,15 +21,20 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
   const [pendingFiles, setPendingFiles] = useState([]);
   const fileInputRef = useRef(null);
 
+  // Enforcement state
+  const isBlocked = enforcement?.blacklisted || enforcement?.isQuarantined;
+  const isSlowChat = enforcement?.tier === 3;
+  const cooldown = enforcement?.cooldownRemaining || 0;
+
   useEffect(() => {
-    if (activeIp) {
+    if (activeIp && !isBlocked) {
       document.getElementById('chat-input-textarea')?.focus();
     }
-  }, [activeIp]);
+  }, [activeIp, isBlocked]);
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-    if (!text.trim() || isSending || !activeIp) return;
+    if (!text.trim() || isSending || !activeIp || isBlocked) return;
 
     setIsSending(true);
     try {
@@ -51,7 +56,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
   };
 
   const handleClipboard = async () => {
-    if (isSending || !activeIp) return;
+    if (isSending || !activeIp || isBlocked) return;
     try {
       const clipboardText = await navigator.clipboard.readText();
       if (clipboardText) {
@@ -77,7 +82,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
   };
 
   const handleSendFiles = async () => {
-    if (pendingFiles.length === 0 || isSending || !activeIp) return;
+    if (pendingFiles.length === 0 || isSending || !activeIp || isBlocked) return;
     setIsSending(true);
     try {
       if (pendingFiles.length === 1) {
@@ -97,6 +102,21 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
 
   return (
     <div className="chat-input-container glass-panel">
+      {/* Enforcement banner */}
+      {isBlocked && (
+        <div className="enforcement-input-banner" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 6, padding: '8px 12px', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#fca5a5' }}>
+          <Lock size={14} />
+          <span>{enforcement?.blacklisted ? 'You are blacklisted — chat disabled' : 'Account quarantined — chat disabled'}</span>
+        </div>
+      )}
+      {isSlowChat && (
+        <div className="enforcement-input-banner" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 6, padding: '6px 12px', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: '#fbbf24' }}>
+          <AlertTriangle size={12} />
+          <span>Slow Chat: 1 msg / 30s</span>
+          {cooldown > 0 && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>⏳ {cooldown}s</span>}
+        </div>
+      )}
+
       {/* File upload status indicator */}
       <FileUploadStatus status={uploadStatus} onDismiss={onClearUploadStatus} />
       {/* Pending files preview */}
@@ -111,7 +131,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
               </button>
             </div>
           ))}
-          <button className="btn-send-files" onClick={handleSendFiles} disabled={isSending}>
+          <button className="btn-send-files" onClick={handleSendFiles} disabled={isSending || isBlocked}>
             Send {pendingFiles.length} file{pendingFiles.length > 1 ? 's' : ''}
           </button>
         </div>
@@ -130,7 +150,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
           type="button"
           className="btn-icon text-muted"
           onClick={() => fileInputRef.current?.click()}
-          disabled={isSending}
+          disabled={isSending || isBlocked}
           title="Attach files"
         >
           <Paperclip size={20} />
@@ -147,7 +167,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
           type="button"
           className="btn-icon text-muted"
           onClick={handleClipboard}
-          disabled={isSending}
+          disabled={isSending || isBlocked}
           title="Send clipboard text"
         >
           <ClipboardPaste size={20} />
@@ -157,6 +177,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
           type="button"
           className={`btn-icon ${isSpoiler ? 'text-accent' : 'text-muted'}`}
           onClick={() => setIsSpoiler(!isSpoiler)}
+          disabled={isBlocked}
           title="Mark as spoiler"
         >
           <EyeOff size={18} />
@@ -166,6 +187,7 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
           type="button"
           className={`btn-icon ${expiresIn > 0 ? 'text-accent' : 'text-muted'}`}
           onClick={() => setShowExpiry(!showExpiry)}
+          disabled={isBlocked}
           title="Set message expiry"
         >
           <Clock size={18} />
@@ -192,15 +214,15 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Type a message..."
-          disabled={isSending}
+          placeholder={isBlocked ? 'Chat disabled' : isSlowChat && cooldown > 0 ? `Wait ${cooldown}s...` : 'Type a message...'}
+          disabled={isSending || isBlocked}
           rows={1}
         />
 
         <button
           type="submit"
           className="btn-send glass-interactive"
-          disabled={!text.trim() || isSending}
+          disabled={!text.trim() || isSending || isBlocked || (isSlowChat && cooldown > 0)}
           title="Send message"
         >
           <Send size={18} />
@@ -209,3 +231,4 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
     </div>
   );
 };
+

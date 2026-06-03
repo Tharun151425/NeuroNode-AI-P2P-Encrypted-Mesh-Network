@@ -203,3 +203,43 @@
 .chat-input-container {
   position: relative;
 }
+
+/* ─── Responsive ─────────────────────────────────────────────────────────── */
+
+@media (max-width: 700px) {
+  .chat-input-container {
+    padding: var(--space-1) var(--space-2);
+  }
+  .chat-form {
+    gap: var(--space-1);
+    padding: 4px var(--space-1);
+  }
+  .chat-textarea {
+    font-size: 0.85rem;
+    padding: 6px 0;
+  }
+  .btn-send {
+    padding: 8px;
+  }
+  .pending-file-name {
+    max-width: 80px;
+  }
+}
+
+@media (max-width: 480px) {
+  .chat-input-container {
+    padding: 4px 8px;
+  }
+  .chat-form {
+    padding: 4px;
+    gap: 4px;
+  }
+  /* Hide less-critical buttons */
+  .chat-form .btn-icon:nth-child(3),
+  .chat-form .btn-icon:nth-child(4) {
+    display: none;
+  }
+  .btn-send {
+    padding: 6px;
+  }
+}

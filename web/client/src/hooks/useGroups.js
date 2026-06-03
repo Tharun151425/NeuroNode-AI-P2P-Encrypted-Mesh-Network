@@ -85,12 +85,22 @@ export const useGroups = () => {
       setGroupMessages(prev => prev.filter(m => m.id !== messageId));
     };
 
+    // WP2: Reactive updates for group name changes and invites
+    const handleGroupUpdated = () => fetchGroups();
+    const handleGroupNameChanged = () => fetchGroups();
+    const handleInviteReceived = () => fetchInvites();
+    const handleProfileUpdated = () => fetchGroups(); // Refresh names in group member lists
+
     socket.on('group:message', handleGroupMessage);
     socket.on('group:created', handleGroupCreated);
     socket.on('group:member_joined', handleMemberJoined);
     socket.on('group:member_left', handleMemberLeft);
     socket.on('group:invite', handleInvite);
     socket.on('group:message_deleted', handleMessageDeleted);
+    socket.on('group:updated', handleGroupUpdated);
+    socket.on('group:name_changed', handleGroupNameChanged);
+    socket.on('group:invite_received', handleInviteReceived);
+    socket.on('device:profile_updated', handleProfileUpdated);
 
     return () => {
       socket.off('group:message', handleGroupMessage);
@@ -99,6 +109,10 @@ export const useGroups = () => {
       socket.off('group:member_left', handleMemberLeft);
       socket.off('group:invite', handleInvite);
       socket.off('group:message_deleted', handleMessageDeleted);
+      socket.off('group:updated', handleGroupUpdated);
+      socket.off('group:name_changed', handleGroupNameChanged);
+      socket.off('group:invite_received', handleInviteReceived);
+      socket.off('device:profile_updated', handleProfileUpdated);
     };
   }, [socket, activeGroupId, fetchGroups, fetchInvites]);
 

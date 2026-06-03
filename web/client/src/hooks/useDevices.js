@@ -60,6 +60,29 @@ export const useDevices = () => {
       fetchDevices();
     };
 
+    // WP1 FIX: Status sync gives us the authoritative online list on connect
+    const handleStatusSync = (onlineList) => {
+      if (Array.isArray(onlineList)) {
+        // Immediately update devices: anything in onlineList is online
+        const onlineIps = new Set(onlineList.map(u => u.ip));
+        setDevices(prev => prev.map(device => {
+          if (onlineIps.has(device.ip)) {
+            const onlineData = onlineList.find(u => u.ip === device.ip);
+            return {
+              ...device,
+              connected: true,
+              status: 'online',
+              displayName: onlineData?.displayName || device.displayName,
+              avatarColor: onlineData?.avatarColor || device.avatarColor
+            };
+          }
+          return device;
+        }));
+        // Then do a full refetch to also get newly registered devices
+        fetchDevices();
+      }
+    };
+
     const handleProfileUpdated = (data) => {
       setDevices(prev => prev.map(device => {
         if (device.ip === data.ip) {
@@ -69,19 +92,53 @@ export const useDevices = () => {
       }));
     };
 
+    // Enforcement events — update device status visually
+    const handleBlacklisted = (data) => {
+      setDevices(prev => prev.map(device => {
+        if (device.ip === data.ip) {
+          return { ...device, blacklisted: true, blastRadiusTier: 1 };
+        }
+        return device;
+      }));
+    };
+
+    const handleQuarantined = (data) => {
+      setDevices(prev => prev.map(device => {
+        if (device.ip === data.ip) {
+          return { ...device, isQuarantined: true, blastRadiusTier: 2 };
+        }
+        return device;
+      }));
+    };
+
+    const handleEnforcementReset = () => {
+      setDevices(prev => prev.map(device => ({
+        ...device, blacklisted: false, isQuarantined: false, blastRadiusTier: null
+      })));
+      fetchDevices();
+    };
+
     // Legacy TCP events (kept for compatibility)
     const handleConnectionStatus = () => fetchDevices();
 
     socket.on('device:online', handleDeviceOnline);
     socket.on('device:offline', handleDeviceOffline);
+    socket.on('device:status_sync', handleStatusSync);
     socket.on('device:profile_updated', handleProfileUpdated);
     socket.on('connection:status', handleConnectionStatus);
+    socket.on('enforcement:blacklisted', handleBlacklisted);
+    socket.on('enforcement:quarantined', handleQuarantined);
+    socket.on('enforcement:reset', handleEnforcementReset);
 
     return () => {
       socket.off('device:online', handleDeviceOnline);
       socket.off('device:offline', handleDeviceOffline);
+      socket.off('device:status_sync', handleStatusSync);
       socket.off('device:profile_updated', handleProfileUpdated);
       socket.off('connection:status', handleConnectionStatus);
+      socket.off('enforcement:blacklisted', handleBlacklisted);
+      socket.off('enforcement:quarantined', handleQuarantined);
+      socket.off('enforcement:reset', handleEnforcementReset);
     };
   }, [socket, fetchDevices]);
 

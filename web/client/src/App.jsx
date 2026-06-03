@@ -7,13 +7,16 @@ import { NetworkGraph } from './components/NetworkGraph/NetworkGraph';
 import { GroupList } from './components/Groups/GroupList';
 import { GroupChat } from './components/Groups/GroupChat';
 import { AdminDashboard } from './components/Admin/AdminDashboard';
+import { AdminLogin } from './components/Admin/AdminLogin';
 import { Onboarding } from './components/Onboarding/Onboarding';
+import { EnforcementPopup } from './components/common/EnforcementPopup';
 import { useDevices } from './hooks/useDevices';
 import { useChat } from './hooks/useChat';
 import { useTransfer } from './hooks/useTransfer';
 import { useSocket, reRegisterSocket } from './hooks/useSocket';
 import { useGroups } from './hooks/useGroups';
 import { useAnomaly } from './hooks/useAnomaly';
+import { useEnforcement } from './hooks/useEnforcement';
 import { getProfile, login, register, checkAdmin, logout } from './services/api';
 import { SettingsModal } from './components/common/SettingsModal';
 import { MessageSquare, Users, Network, Settings, RefreshCw, LogOut, Settings2 } from 'lucide-react';
@@ -26,6 +29,7 @@ function App() {
   const [authState, setAuthState] = useState('loading');
   const [authError, setAuthError] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminAuthed, setAdminAuthed] = useState(false); // Admin portal login state
   const [unreadCounts, setUnreadCounts] = useState({});
   const [showSettings, setShowSettings] = useState(false);
   const activeIpRef = useRef(activeIp);
@@ -44,9 +48,19 @@ function App() {
   }
   const { groups, activeGroupId, setActiveGroupId, activeGroup, groupMessages, pendingInvites, createGroup, sendGroupMessage, deleteGroupMessage, respondToInvite, inviteToGroup, leaveGroup } = groupHook;
 
-  const { quarantineAlerts, mlOnline } = useAnomaly();
+  const { quarantineAlerts, mlOnline, scores } = useAnomaly();
+  const enforcement = useEnforcement();
 
   const activeDevice = devices.find(d => d.ip === activeIp);
+
+  // Check if current URL is /admin
+  const isAdminRoute = window.location.pathname.startsWith('/admin');
+
+  // Check admin session
+  useEffect(() => {
+    const token = sessionStorage.getItem('neuronode_admin_token');
+    if (token) setAdminAuthed(true);
+  }, []);
 
   // Auto-refresh devices every 30 seconds
   useEffect(() => {
@@ -59,7 +73,6 @@ function App() {
   // Keep ref in sync for socket handler
   useEffect(() => {
     activeIpRef.current = activeIp;
-    // Clear unread for the newly selected chat
     if (activeIp) {
       setUnreadCounts(prev => {
         const next = { ...prev };
@@ -73,7 +86,6 @@ function App() {
   useEffect(() => {
     if (!socket) return;
     const handleUnreadMessage = (msg) => {
-      // If the message is from someone else and we're not viewing their chat
       if (!msg.isMine && msg.senderIp && msg.senderIp !== activeIpRef.current) {
         setUnreadCounts(prev => ({
           ...prev,
@@ -111,7 +123,6 @@ function App() {
     setAuthError('');
     try {
       const result = await register(username, username, color, password);
-      // Save to localStorage
       localStorage.setItem('neuronode_username', username);
       localStorage.setItem('neuronode_name', result.device.displayName);
       localStorage.setItem('neuronode_color', color);
@@ -154,7 +165,6 @@ function App() {
 
   const handleSelectDevice = (ip) => {
     setActiveIp(ip);
-    // Clear unreads for this device when selected
     setUnreadCounts(prev => {
       const next = { ...prev };
       delete next[ip];
@@ -166,11 +176,20 @@ function App() {
     refreshDevices();
   };
 
+  // ─── ADMIN ROUTE ────────────────────────────────────────────────────────
+  // If URL is /admin, show the admin portal (separate from main chat UI)
+  if (isAdminRoute) {
+    if (!adminAuthed) {
+      return <AdminLogin onAuthenticated={() => setAdminAuthed(true)} />;
+    }
+    // Admin portal: Network Graph + Admin Dashboard with tabs
+    return <AdminPortalView mlOnline={mlOnline} quarantineAlerts={quarantineAlerts} scores={scores} onlineDevices={onlineDevices} devices={devices} />;
+  }
+
+  // Regular user tabs: only Chat and Groups (no Network, no Admin)
   const tabs = [
     { id: 'chat', label: 'Chat', icon: <MessageSquare size={16} /> },
     { id: 'groups', label: 'Rooms', icon: <Users size={16} />, badge: pendingInvites?.length || null },
-    { id: 'network', label: 'Network', icon: <Network size={16} /> },
-    ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <Settings size={16} /> }] : []),
   ];
 
   // ─── AUTH SCREENS ───────────────────────────────────────────────────────
@@ -195,6 +214,16 @@ function App() {
 
   return (
     <div className="app-container">
+      {/* Enforcement Popup */}
+      <EnforcementPopup
+        tier={enforcement.tier}
+        threatSummary={enforcement.threatSummary}
+        cooldownRemaining={enforcement.cooldownRemaining}
+        quarantineUntil={enforcement.quarantineUntil}
+        slowChatUntil={enforcement.slowChatUntil}
+        onDismiss={enforcement.dismissPopup}
+      />
+
       {/* Sidebar */}
       <div className="app-sidebar glass-panel">
         <div className="tab-nav">
@@ -248,37 +277,6 @@ function App() {
               onRespondInvite={respondToInvite}
             />
           )}
-          {activeTab === 'network' && (
-            <div className="network-sidebar-info">
-              <div className="ai-status glass-panel">
-                <div>
-                  <h4>AI Overwatcher</h4>
-                  <span className={mlOnline ? 'status-online' : 'status-offline'}>
-                    {mlOnline ? 'Neural Network Active' : 'Rule-Based Detection'}
-                  </span>
-                </div>
-              </div>
-              <div className="network-stats">
-                <div className="stat">
-                  <span className="stat-value">{onlineDevices.length}</span>
-                  <span className="stat-label">Online</span>
-                </div>
-                <div className="stat">
-                  <span className="stat-value">{quarantineAlerts.length}</span>
-                  <span className="stat-label">Threats</span>
-                </div>
-                <div className="stat">
-                  <span className="stat-value">{devices.length}</span>
-                  <span className="stat-label">Peers</span>
-                </div>
-              </div>
-            </div>
-          )}
-          {activeTab === 'admin' && (
-            <div style={{ padding: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
-              Admin dashboard — server analytics, traffic logs, and peer activity.
-            </div>
-          )}
         </div>
 
         <div className="sidebar-footer">
@@ -331,6 +329,7 @@ function App() {
                   onSendBatchFiles={sendBatchFiles}
                   uploadStatus={uploadStatus}
                   onClearUploadStatus={clearUploadStatus}
+                  enforcement={enforcement}
                 />
               </>
             ) : (
@@ -352,14 +351,6 @@ function App() {
             selfIp={profile?.ip}
           />
         )}
-
-        {activeTab === 'network' && (
-          <NetworkGraph />
-        )}
-
-        {activeTab === 'admin' && (
-          <AdminDashboard />
-        )}
       </main>
 
       {/* Settings Modal */}
@@ -373,6 +364,107 @@ function App() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+// ─── Admin Portal View (shown at /admin route) ─────────────────────────────
+
+function AdminPortalView({ mlOnline, quarantineAlerts, scores, onlineDevices, devices }) {
+  const [adminTab, setAdminTab] = useState('network');
+
+  const handleLogout = () => {
+    sessionStorage.removeItem('neuronode_admin_token');
+    window.location.href = '/';
+  };
+
+  const handleResetEnforcement = async () => {
+    try {
+      await fetch('/api/admin/reset-enforcement', { method: 'POST' });
+      alert('All enforcement states cleared.');
+    } catch (e) {
+      alert('Failed to reset enforcement.');
+    }
+  };
+
+  return (
+    <div className="app-container">
+      <div className="app-sidebar glass-panel">
+        <div className="tab-nav">
+          <button
+            className={`tab-btn ${adminTab === 'network' ? 'active' : ''}`}
+            onClick={() => setAdminTab('network')}
+            title="Network Graph"
+          >
+            <Network size={16} />
+            <span className="tab-label">Network</span>
+          </button>
+          <button
+            className={`tab-btn ${adminTab === 'dashboard' ? 'active' : ''}`}
+            onClick={() => setAdminTab('dashboard')}
+            title="Dashboard"
+          >
+            <Settings size={16} />
+            <span className="tab-label">Dashboard</span>
+          </button>
+        </div>
+
+        <div className="sidebar-content scrollbar-hide">
+          <div className="network-sidebar-info">
+            <div className="ai-status glass-panel">
+              <div>
+                <h4>AI Overwatcher</h4>
+                <span className={mlOnline ? 'status-online' : 'status-offline'}>
+                  {mlOnline ? 'Neural Network Active' : 'Rule-Based Detection'}
+                </span>
+              </div>
+            </div>
+            <div className="network-stats">
+              <div className="stat">
+                <span className="stat-value">{onlineDevices?.length || 0}</span>
+                <span className="stat-label">Online</span>
+              </div>
+              <div className="stat">
+                <span className="stat-value">{quarantineAlerts?.length || 0}</span>
+                <span className="stat-label">Threats</span>
+              </div>
+              <div className="stat">
+                <span className="stat-value">{devices?.length || 0}</span>
+                <span className="stat-label">Peers</span>
+              </div>
+            </div>
+            <button
+              onClick={handleResetEnforcement}
+              style={{
+                width: '100%', padding: '8px', marginTop: 8,
+                background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)',
+                borderRadius: 6, color: '#fca5a5', fontSize: '0.75rem',
+                cursor: 'pointer', fontFamily: 'var(--font-body)'
+              }}
+            >
+              🔓 Reset All Enforcement
+            </button>
+          </div>
+        </div>
+
+        <div className="sidebar-footer">
+          <div className="profile-info">
+            <div className="profile-avatar" style={{ background: '#ef4444' }}>A</div>
+            <div className="profile-details">
+              <span className="profile-name">Admin Portal</span>
+              <span className="profile-ip text-mono">Protected</span>
+            </div>
+            <button onClick={handleLogout} className="btn-icon" style={{ color: 'var(--text-muted)' }} title="Logout">
+              <LogOut size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <main className="main-content">
+        {adminTab === 'network' && <NetworkGraph />}
+        {adminTab === 'dashboard' && <AdminDashboard />}
+      </main>
     </div>
   );
 }

@@ -58,13 +58,22 @@ export const NetworkGraph = () => {
     pulseMerge.append('feMergeNode').attr('in', 'coloredBlur');
     pulseMerge.append('feMergeNode').attr('in', 'SourceGraphic');
 
+    // Blacklist glow filter (red/white pulse)
+    const blacklistFilter = defs.append('filter').attr('id', 'blacklistGlow');
+    blacklistFilter.append('feGaussianBlur').attr('stdDeviation', '12').attr('result', 'coloredBlur');
+    const blacklistMerge = blacklistFilter.append('feMerge');
+    blacklistMerge.append('feMergeNode').attr('in', 'coloredBlur');
+    blacklistMerge.append('feMergeNode').attr('in', 'SourceGraphic');
+
     // Build nodes from devices
     const allDevices = Array.isArray(devices) ? devices : [];
     const nodes = allDevices.map(d => {
       const score = scores.find(s => s.ip === d.ip);
-      const isQuarantined = quarantineAlerts.some(a => a.ip === d.ip);
+      const isQuarantined = d.isQuarantined || quarantineAlerts.some(a => a.ip === d.ip);
+      const isBlacklisted = d.blacklisted || false;
       const nodeAtRisk = atRiskIps instanceof Set ? atRiskIps.has(d.ip) : false;
       const isOnline = d.status === 'online' || d.connected;
+      const blastTier = d.blastRadiusTier || null;
 
       return {
         id: d.ip,
@@ -73,8 +82,10 @@ export const NetworkGraph = () => {
         isSelf: d.isSelf,
         isServer: d.isServer || false,
         isOnline,
+        isBlacklisted,
         isQuarantined,
         isAtRisk: nodeAtRisk,
+        blastRadiusTier: blastTier,
         anomalyScore: score ? score.score : 0,
         anomalyType: score ? score.type : null
       };
@@ -93,8 +104,9 @@ export const NetworkGraph = () => {
       }));
     const maxWeight = Math.max(1, ...links.map(l => l.value));
 
-    // Check if any quarantined IPs are in the links
-    const quarantinedIps = new Set(quarantineAlerts.map(a => a.ip));
+    // IPs with enforcement
+    const blacklistedIps = new Set(nodes.filter(n => n.isBlacklisted).map(n => n.id));
+    const quarantinedIps = new Set(nodes.filter(n => n.isQuarantined).map(n => n.id));
 
     // Force simulation
     const simulation = d3.forceSimulation(nodes)
@@ -103,39 +115,46 @@ export const NetworkGraph = () => {
       .force('center', d3.forceCenter(width / 2, height / 2))
       .force('collision', d3.forceCollide().radius(40));
 
-    // Draw links — color edges touching quarantined nodes RED
+    // Draw links — color edges based on enforcement
     const link = svg.append('g')
       .selectAll('line')
       .data(links)
       .join('line')
-      .attr('class', d => {
-        const srcQ = quarantinedIps.has(typeof d.source === 'object' ? d.source.id : d.source);
-        const tgtQ = quarantinedIps.has(typeof d.target === 'object' ? d.target.id : d.target);
-        if (srcQ || tgtQ) return 'graph-link danger-link';
-        if (d.edgeType === 'hub') return 'graph-link hub-link';
-        return 'graph-link comm-link';
-      })
       .attr('stroke-width', d => {
-        const srcQ = quarantinedIps.has(typeof d.source === 'object' ? d.source.id : d.source);
-        const tgtQ = quarantinedIps.has(typeof d.target === 'object' ? d.target.id : d.source);
-        if (srcQ || tgtQ) return 2.5;
+        const srcId = typeof d.source === 'object' ? d.source.id : d.source;
+        const tgtId = typeof d.target === 'object' ? d.target.id : d.target;
+        if (blacklistedIps.has(srcId) || blacklistedIps.has(tgtId)) return 3;
+        if (quarantinedIps.has(srcId) || quarantinedIps.has(tgtId)) return 2.5;
         return d.edgeType === 'hub' ? 1.5 : 1 + (d.value / maxWeight) * 3;
       })
       .attr('stroke', d => {
-        const srcQ = quarantinedIps.has(typeof d.source === 'object' ? d.source.id : d.source);
-        const tgtQ = quarantinedIps.has(typeof d.target === 'object' ? d.target.id : d.target);
-        if (srcQ || tgtQ) return 'rgba(239,68,68,0.7)';
+        const srcId = typeof d.source === 'object' ? d.source.id : d.source;
+        const tgtId = typeof d.target === 'object' ? d.target.id : d.target;
+        if (blacklistedIps.has(srcId) || blacklistedIps.has(tgtId)) return 'rgba(239,68,68,0.8)';
+        if (quarantinedIps.has(srcId) || quarantinedIps.has(tgtId)) return 'rgba(239,68,68,0.5)';
         if (d.edgeType === 'hub') return 'rgba(0,240,255,0.25)';
         return 'rgba(0,240,255,0.5)';
       })
-      .attr('stroke-dasharray', d => d.edgeType === 'hub' ? '6,4' : 'none');
+      .attr('stroke-dasharray', d => {
+        const srcId = typeof d.source === 'object' ? d.source.id : d.source;
+        const tgtId = typeof d.target === 'object' ? d.target.id : d.target;
+        if (blacklistedIps.has(srcId) || blacklistedIps.has(tgtId)) return '4,4';
+        if (d.edgeType === 'hub') return '6,4';
+        return 'none';
+      })
+      .attr('class', d => {
+        const srcId = typeof d.source === 'object' ? d.source.id : d.source;
+        const tgtId = typeof d.target === 'object' ? d.target.id : d.target;
+        if (blacklistedIps.has(srcId) || blacklistedIps.has(tgtId)) return 'graph-link danger-link';
+        return 'graph-link';
+      });
 
     // Draw nodes
     const node = svg.append('g')
       .selectAll('g')
       .data(nodes)
       .join('g')
-      .attr('class', 'graph-node')
+      .attr('class', d => `graph-node ${d.isBlacklisted ? 'blacklisted-node' : ''}`)
       .call(d3.drag()
         .on('start', (event, d) => {
           if (!event.active) simulation.alphaTarget(0.3).restart();
@@ -154,12 +173,12 @@ export const NetworkGraph = () => {
 
     // Node outer ring
     node.append('circle')
-      .attr('r', d => d.isServer ? 28 : d.isQuarantined ? 26 : d.isAtRisk ? 26 : 24)
+      .attr('r', d => d.isServer ? 28 : d.isBlacklisted ? 30 : d.isQuarantined ? 26 : d.isAtRisk ? 26 : 24)
       .attr('fill', 'none')
       .attr('stroke', d => getNodeColor(d))
-      .attr('stroke-width', d => d.isQuarantined ? 3 : d.isAtRisk ? 2.5 : 2)
-      .attr('opacity', d => d.isQuarantined ? 0.8 : 0.4)
-      .attr('filter', d => d.isQuarantined ? 'url(#pulseGlow)' : 'url(#glow)');
+      .attr('stroke-width', d => d.isBlacklisted ? 4 : d.isQuarantined ? 3 : d.isAtRisk ? 2.5 : 2)
+      .attr('opacity', d => d.isBlacklisted ? 1 : d.isQuarantined ? 0.8 : 0.4)
+      .attr('filter', d => d.isBlacklisted ? 'url(#blacklistGlow)' : d.isQuarantined ? 'url(#pulseGlow)' : 'url(#glow)');
 
     // Node shape
     node.each(function(d) {
@@ -179,10 +198,10 @@ export const NetworkGraph = () => {
       } else {
         el.append('circle')
           .attr('r', 18)
-          .attr('fill', getNodeColor(d))
-          .attr('fill-opacity', d.isQuarantined ? 0.3 : 0.15)
+          .attr('fill', d.isBlacklisted ? '#1a0000' : getNodeColor(d))
+          .attr('fill-opacity', d.isBlacklisted ? 0.8 : d.isQuarantined ? 0.3 : 0.15)
           .attr('stroke', getNodeColor(d))
-          .attr('stroke-width', d.isQuarantined ? 3 : d.isAtRisk ? 2.5 : 2);
+          .attr('stroke-width', d.isBlacklisted ? 4 : d.isQuarantined ? 3 : d.isAtRisk ? 2.5 : 2);
       }
     });
 
@@ -193,7 +212,9 @@ export const NetworkGraph = () => {
       .attr('font-size', '14px')
       .text(d => {
         if (d.isServer) return '⬡';
+        if (d.isBlacklisted) return '☠';
         if (d.isQuarantined) return '🔒';
+        if (d.blastRadiusTier === 3) return '⚠';
         if (d.isAtRisk) return '⚠';
         if (d.isSelf) return '◉';
         return '●';
@@ -209,8 +230,9 @@ export const NetworkGraph = () => {
       .attr('fill', 'var(--text-muted)')
       .text(d => {
         let label = d.isServer ? `🖥 ${d.name}` : d.name;
+        if (d.isBlacklisted) label = `☠ ${d.name}`;
         if (d.isQuarantined) label = `🔒 ${d.name}`;
-        if (d.isAtRisk) label = `⚠ ${d.name}`;
+        if (d.blastRadiusTier === 3) label = `⚠ ${d.name}`;
         return label.length > 16 ? label.slice(0, 14) + '…' : label;
       });
 
@@ -228,7 +250,10 @@ export const NetworkGraph = () => {
   }, [devices, scores, quarantineAlerts, communicationEdges, atRiskIps]);
 
   function getNodeColor(d) {
-    if (d.isQuarantined) return '#ef4444';
+    if (d.isBlacklisted) return '#ef4444';  // Tier 1: Red glow on black
+    if (d.isQuarantined) return '#ef4444';  // Tier 2: Bright red
+    if (d.blastRadiusTier === 3) return '#f59e0b'; // Tier 3: Yellow
+    if (d.blastRadiusTier === 4) return '#eab308'; // Tier 4: Light yellow
     if (d.isAtRisk) return '#f59e0b';
     if (d.anomalyScore > 0.7) return '#f59e0b';
     if (d.isSelf) return '#00F0FF';
@@ -240,6 +265,25 @@ export const NetworkGraph = () => {
   const selectedReport = selectedNode ? getReportForIp(selectedNode.ip) : null;
   const selectedQuarantine = selectedNode ? quarantineAlerts.find(a => a.ip === selectedNode.ip) : null;
   const reportText = selectedQuarantine?.threatReport || selectedReport?.report || null;
+
+  // Build tier label
+  function getTierLabel(d) {
+    if (!d) return '';
+    if (d.isBlacklisted) return '☠ BLACKLISTED — Threat Actor';
+    if (d.isQuarantined) return '🔒 QUARANTINED — Under Attack';
+    if (d.blastRadiusTier === 3) return '⚠ SLOW CHAT — Collateral Damage';
+    if (d.blastRadiusTier === 4) return '⚡ WARNING — Contacts Compromised';
+    if (d.isAtRisk) return '⚠ At Risk';
+    if (d.isOnline) return '● Online';
+    return '○ Offline';
+  }
+
+  function getAnomalyBarColor(score) {
+    if (score >= 0.90) return '#ef4444'; // Red
+    if (score >= 0.60) return '#f97316'; // Orange
+    if (score >= 0.30) return '#f59e0b'; // Yellow
+    return '#22c55e'; // Green
+  }
 
   return (
     <div className="network-graph-container" ref={containerRef}>
@@ -266,7 +310,7 @@ export const NetworkGraph = () => {
 
       {/* Selected Node Info Panel */}
       {selectedNode && (
-        <div className="node-info-panel glass-panel">
+        <div className={`node-info-panel glass-panel ${selectedNode.isBlacklisted ? 'blacklisted-panel' : ''}`}>
           <button className="close-btn" onClick={() => setSelectedNode(null)}>×</button>
           <h4>{selectedNode.name}</h4>
           <div className="info-row">
@@ -275,8 +319,8 @@ export const NetworkGraph = () => {
           </div>
           <div className="info-row">
             <span className="label">Status</span>
-            <span className={`value ${selectedNode.isQuarantined ? 'text-danger' : selectedNode.isAtRisk ? 'text-warning' : selectedNode.isOnline ? 'text-success' : 'text-muted'}`}>
-              {selectedNode.isQuarantined ? '🔒 Quarantined' : selectedNode.isAtRisk ? '⚠ At Risk' : selectedNode.isOnline ? '● Online' : '○ Offline'}
+            <span className={`value ${selectedNode.isBlacklisted ? 'text-danger' : selectedNode.isQuarantined ? 'text-danger' : selectedNode.blastRadiusTier === 3 ? 'text-warning' : selectedNode.isOnline ? 'text-success' : 'text-muted'}`}>
+              {getTierLabel(selectedNode)}
             </span>
           </div>
           <div className="info-row">
@@ -285,9 +329,8 @@ export const NetworkGraph = () => {
               <div
                 className="score-bar"
                 style={{
-                  width: `${selectedNode.anomalyScore * 100}%`,
-                  background: selectedNode.anomalyScore > 0.7 ? '#ef4444' :
-                              selectedNode.anomalyScore > 0.3 ? '#f59e0b' : '#22c55e'
+                  width: `${Math.max(selectedNode.anomalyScore * 100, 2)}%`,
+                  background: getAnomalyBarColor(selectedNode.anomalyScore)
                 }}
               />
               <span className="score-text">{(selectedNode.anomalyScore * 100).toFixed(1)}%</span>
@@ -297,6 +340,14 @@ export const NetworkGraph = () => {
             <div className="info-row">
               <span className="label">Threat Type</span>
               <span className="value threat-badge">{selectedNode.anomalyType}</span>
+            </div>
+          )}
+          {selectedNode.blastRadiusTier && (
+            <div className="info-row">
+              <span className="label">Blast Radius</span>
+              <span className={`value tier-badge tier-${selectedNode.blastRadiusTier}`}>
+                Tier {selectedNode.blastRadiusTier}
+              </span>
             </div>
           )}
           {/* xAI Threat Report */}
@@ -321,8 +372,9 @@ export const NetworkGraph = () => {
       <div className="graph-legend glass-panel">
         <div className="legend-item"><span className="legend-dot" style={{background: '#00F0FF'}} />You (⬡=Server)</div>
         <div className="legend-item"><span className="legend-dot" style={{background: '#22c55e'}} />Normal</div>
-        <div className="legend-item"><span className="legend-dot" style={{background: '#f59e0b'}} />At Risk / Suspicious</div>
+        <div className="legend-item"><span className="legend-dot" style={{background: '#f59e0b'}} />Slow Chat / Suspicious</div>
         <div className="legend-item"><span className="legend-dot" style={{background: '#ef4444'}} />Quarantined</div>
+        <div className="legend-item"><span className="legend-dot blacklisted-legend-dot" />Blacklisted</div>
       </div>
     </div>
   );

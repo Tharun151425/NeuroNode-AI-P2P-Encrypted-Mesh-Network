@@ -20,6 +20,12 @@ model Device {
   isSelf        Boolean        @default(false)
   isQuarantined Boolean        @default(false)
   quarantineReason String?
+  blacklisted      Boolean     @default(false)
+  blacklistReason  String?
+  blastRadiusTier  Int?        // 1=blacklisted, 2=quarantined, 3=slowchat, 4=warning
+  slowChatUntil    DateTime?   // Rate-limited until this time
+  quarantineUntil  DateTime?   // Quarantined until this time
+  threatSummary    String?     // LLM-generated summary for enforcement popups
   lastSeen      DateTime       @default(now())
   firstSeen     DateTime       @default(now())
   createdAt     DateTime       @default(now())

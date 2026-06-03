@@ -117,6 +117,35 @@ export const AdminDashboard = () => {
         <StatCard icon={<AlertTriangle />} label="Quarantined" value={overview.quarantined} accent={overview.quarantined > 0 ? '#ef4444' : '#22c55e'} />
       </div>
 
+      {/* 💥 Blast Radius Visualization */}
+      {(quarantineAlerts.length > 0 || scores.some(s => s.score > 0.5)) && (
+        <div className="admin-chart-card glass-panel blast-radius-section">
+          <h3><Zap size={16} /> 💥 Blast Radius — Enforcement Cascade</h3>
+          <div className="blast-tier-cards">
+            <div className="blast-tier-card tier-1">
+              <div className="blast-tier-label">☠ Tier 1</div>
+              <div className="blast-tier-count">{scores.filter(s => s.score > 0.95).length}</div>
+              <div className="blast-tier-desc">Blacklisted</div>
+            </div>
+            <div className="blast-tier-card tier-2">
+              <div className="blast-tier-label">🔒 Tier 2</div>
+              <div className="blast-tier-count">{quarantineAlerts.length}</div>
+              <div className="blast-tier-desc">Quarantined</div>
+            </div>
+            <div className="blast-tier-card tier-3">
+              <div className="blast-tier-label">⚠ Tier 3</div>
+              <div className="blast-tier-count">{atRiskCount}</div>
+              <div className="blast-tier-desc">Slow Chat</div>
+            </div>
+            <div className="blast-tier-card tier-4">
+              <div className="blast-tier-label">⚡ Tier 4</div>
+              <div className="blast-tier-count">{scores.filter(s => s.score > 0.3 && s.score <= 0.5).length}</div>
+              <div className="blast-tier-desc">Warning</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* xAI Threat Intelligence Reports */}
       {(threatReports.length > 0 || quarantineAlerts.length > 0) && (
         <div className="admin-chart-card glass-panel threat-reports-section">
@@ -193,14 +222,14 @@ export const AdminDashboard = () => {
                     <td>
                       <div className="inline-score-bar">
                         <div className="inline-score-fill" style={{
-                          width: `${s.score * 100}%`,
-                          background: s.score > 0.7 ? '#ef4444' : s.score > 0.3 ? '#f59e0b' : '#22c55e'
+                          width: `${Math.max(s.score * 100, 3)}%`,
+                          background: s.score > 0.9 ? '#ef4444' : s.score > 0.6 ? '#f97316' : s.score > 0.3 ? '#f59e0b' : '#22c55e'
                         }} />
                         <span>{(s.score * 100).toFixed(1)}%</span>
                       </div>
                     </td>
                     <td><span className={`event-type-badge ${s.type || ''}`}>{s.type || 'normal'}</span></td>
-                    <td>{s.score > 0.9 ? '🔒 Quarantined' : s.score > 0.7 ? '⚠ Suspicious' : '● Normal'}</td>
+                    <td>{s.score > 0.95 ? '☠ Blacklisted' : s.score > 0.85 ? '🔒 Quarantined' : s.score > 0.6 ? '⚠ Suspicious' : '● Normal'}</td>
                   </tr>
                 ))}
               </tbody>

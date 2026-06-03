@@ -1,0 +1,280 @@
+/* ─── Enforcement Popup Styles ───────────────────────────────────────────── */
+
+/* Overlay for Tier 1 (Blacklisted) and Tier 2 (Quarantined) */
+.enforcement-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fadeIn 0.4s ease-out;
+}
+
+.enforcement-blacklisted {
+  background: rgba(10, 0, 0, 0.95);
+}
+
+.enforcement-quarantined {
+  background: rgba(10, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+}
+
+.enforcement-card {
+  position: relative;
+  max-width: 480px;
+  width: 90%;
+  padding: 40px;
+  border-radius: 16px;
+  text-align: center;
+  animation: scaleIn 0.3s ease-out;
+}
+
+.blacklisted-card {
+  background: linear-gradient(135deg, rgba(20, 0, 0, 0.95), rgba(40, 0, 0, 0.9));
+  border: 2px solid rgba(239, 68, 68, 0.5);
+  box-shadow: 0 0 60px rgba(239, 68, 68, 0.3), 0 0 120px rgba(239, 68, 68, 0.1);
+}
+
+.quarantined-card {
+  background: linear-gradient(135deg, rgba(20, 0, 0, 0.95), rgba(30, 5, 5, 0.9));
+  border: 2px solid rgba(239, 68, 68, 0.4);
+  box-shadow: 0 0 40px rgba(239, 68, 68, 0.2);
+}
+
+.enforcement-icon {
+  margin-bottom: 16px;
+}
+
+.blacklisted-icon {
+  color: #ef4444;
+  animation: pulseGlow 1.5s ease-in-out infinite;
+}
+
+.quarantined-icon {
+  color: #ef4444;
+}
+
+.enforcement-card h2 {
+  font-family: var(--font-display, 'Cabinet Grotesk', sans-serif);
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  margin: 0;
+}
+
+.blacklisted-card h2 {
+  color: #ef4444;
+  text-shadow: 0 0 20px rgba(239, 68, 68, 0.5);
+}
+
+.quarantined-card h2 {
+  color: #fca5a5;
+}
+
+.enforcement-subtitle {
+  font-size: 0.85rem;
+  color: #9ca3af;
+  margin: 4px 0 0;
+}
+
+.enforcement-divider {
+  width: 60px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #ef4444, transparent);
+  margin: 20px auto;
+}
+
+.enforcement-body {
+  font-size: 0.85rem;
+  line-height: 1.7;
+  color: #d1d5db;
+  margin: 0 0 20px;
+  text-align: left;
+}
+
+.enforcement-timer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: rgba(239, 68, 68, 0.1);
+  border-radius: 8px;
+  color: #fca5a5;
+  font-size: 0.8rem;
+  margin-bottom: 16px;
+}
+
+.enforcement-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.quarantine-footer {
+  color: #fca5a5;
+}
+
+.enforcement-dismiss {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  background: none;
+  border: none;
+  color: #6b7280;
+  font-size: 24px;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.enforcement-dismiss:hover { color: #fff; }
+
+/* ─── Tier 3: Slow Chat Banner ───────────────────────────────────────────── */
+
+.enforcement-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9998;
+  padding: 16px 24px;
+  animation: slideDown 0.4s ease-out;
+}
+
+.enforcement-slowchat {
+  background: linear-gradient(135deg, rgba(120, 80, 0, 0.95), rgba(80, 50, 0, 0.95));
+  border-bottom: 2px solid rgba(245, 158, 11, 0.5);
+  box-shadow: 0 4px 30px rgba(245, 158, 11, 0.2);
+}
+
+.enforcement-banner-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fbbf24;
+  margin-bottom: 8px;
+}
+
+.enforcement-banner-header h3 {
+  font-family: var(--font-display, 'Cabinet Grotesk', sans-serif);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  margin: 0;
+}
+
+.enforcement-banner-body {
+  font-size: 0.8rem;
+  color: #fde68a;
+  line-height: 1.5;
+  margin: 0 0 10px;
+}
+
+.enforcement-banner-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.rule-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: #d97706;
+  background: rgba(0, 0, 0, 0.2);
+  padding: 4px 10px;
+  border-radius: 4px;
+}
+
+.cooldown-badge {
+  font-size: 0.8rem;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.2);
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-family: var(--font-mono, monospace);
+  animation: pulseGlow 1s ease-in-out infinite;
+}
+
+.enforcement-timer-small {
+  font-size: 0.7rem;
+  color: #92400e;
+  margin-top: 8px;
+}
+
+.enforcement-banner-dismiss {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  background: none;
+  border: none;
+  color: #92400e;
+  font-size: 20px;
+  cursor: pointer;
+}
+.enforcement-banner-dismiss:hover { color: #fbbf24; }
+
+/* ─── Tier 4: Warning Notice ─────────────────────────────────────────────── */
+
+.enforcement-notice {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 9997;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  animation: slideUp 0.3s ease-out;
+  max-width: 400px;
+}
+
+.enforcement-warning {
+  background: rgba(120, 80, 0, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+.enforcement-notice-dismiss {
+  background: none;
+  border: none;
+  color: #92400e;
+  font-size: 16px;
+  cursor: pointer;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* ─── Animations ─────────────────────────────────────────────────────────── */
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes scaleIn {
+  from { transform: scale(0.9); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@keyframes slideDown {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes slideUp {
+  from { transform: translateY(20px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
