@@ -73,7 +73,9 @@ router.post('/', async (req, res) => {
             }
         });
 
-        // Group creation broadcast handled via Socket.IO in index.js
+        // Group creation broadcast
+        const io = req.app.get('io');
+        if (io) io.emit('group:updated');
 
         res.json({ success: true, group });
     } catch (error) {
@@ -182,6 +184,9 @@ router.post('/invites/:inviteId/respond', async (req, res) => {
             });
         }
 
+        const io = req.app.get('io');
+        if (io) io.emit('group:updated');
+
         res.json({ success: true, accepted: accept });
     } catch (error) {
         console.error('Invite respond error:', error);
@@ -256,7 +261,9 @@ router.post('/:id/invite', async (req, res) => {
             }
         });
 
-        // Notify via response only (Socket.IO handles real-time in index.js)
+        // Notify via response and socket
+        const io = req.app.get('io');
+        if (io) io.emit('group:invite_received', { targetIp: deviceIp });
 
         res.json({ success: true, invite });
     } catch (error) {
@@ -295,6 +302,9 @@ router.post('/:id/join', async (req, res) => {
             }
         });
 
+        const io = req.app.get('io');
+        if (io) io.emit('group:updated');
+
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -322,6 +332,9 @@ router.post('/:id/leave', async (req, res) => {
                 text: `${selfDevice?.displayName || 'User'} left the group`
             }
         });
+
+        const io = req.app.get('io');
+        if (io) io.emit('group:updated');
 
         res.json({ success: true });
     } catch (error) {
@@ -362,8 +375,11 @@ router.post('/:id/message', async (req, res) => {
             include: { device: true }
         });
 
-        // Group messages are sent via Socket.IO in index.js
-        // This REST endpoint just saves to DB
+        // Group messages broadcast
+        const io = req.app.get('io');
+        if (io) {
+            io.emit('group:message', { groupId, message: msg });
+        }
 
         res.json({ success: true, message: msg });
     } catch (error) {

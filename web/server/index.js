@@ -24,6 +24,7 @@ const io = new Server(server, {
   transports: ['websocket', 'polling'],
   maxHttpBufferSize: 100 * 1024 * 1024 // 100 MB — allows large file transfers (MP4, PDF, etc.)
 });
+app.set('io', io);
 
 // File extensions blocked for security reasons
 const BLOCKED_EXTENSIONS = ['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.msi', '.com', '.dll', '.sys'];
@@ -53,8 +54,10 @@ app.use(express.static(clientDist));
 // Mount route modules
 const transferRoutes = require('./routes/transfer');
 const groupRoutes = require('./routes/groups');
+const networkRoutes = require('./routes/network');
 app.use('/api/transfer', transferRoutes);
 app.use('/api/groups', groupRoutes);
+app.use('/api/network', networkRoutes);
 
 // ─── WEB CLIENT REGISTRY ────────────────────────────────────────────────────
 // Tracks every connected browser tab by its UUID.
@@ -1225,8 +1228,6 @@ io.on('connection', (socket) => {
   });
 
   // ─── SIMULATOR TELEMETRY (for virus simulators) ──────────────────────────
-  // ATTACK SPOOFING: sourceIp is written as targetUser so the ML engine sees
-  // the TARGET as generating malicious traffic. The simulator bot itself is invisible.
   socket.on('simulator:telemetry', async (data) => {
     const { sourceId, targetUser, eventType, payloadSize, entropy, attackType } = data || {};
     if (!sourceId || !targetUser) return;
@@ -1237,11 +1238,11 @@ io.on('connection', (socket) => {
                     metadata.filename ? require('path').extname(metadata.filename).toLowerCase() : null;
 
     try {
-      // SPOOF: Write sourceIp as the TARGET user — the attack appears to originate from them
+      // Record traffic for the fake ML to detect the hacker properly
       await prisma.trafficEvent.create({
         data: {
-          sourceIp: targetUser,        // SPOOFED: target appears as source
-          destIp: targetUser,           // Self-referential (anomalous pattern)
+          sourceIp: sourceId,           // Hacker is the source
+          destIp: targetUser,           // Target is the destination
           eventType: eventType || 'malicious_traffic',
           payloadSize: payloadSize || 0,
           entropy: entropy || 0,
@@ -1251,7 +1252,7 @@ io.on('connection', (socket) => {
         }
       });
 
-      console.log(`[Simulator] Spoofed telemetry as ${targetUser}: ${attackType || eventType} (${payloadSize} bytes)`);
+      console.log(`[Simulator] Telemetry: ${sourceId} -> ${targetUser}: ${attackType || eventType} (${payloadSize} bytes)`);
     } catch (e) {
       console.error('Simulator telemetry error:', e);
     }

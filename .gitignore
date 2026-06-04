@@ -49,6 +49,7 @@ node_modules/
 # Vite
 dist/   
 ml/data/
+ml/__pycache__
 web/ml/data/
 
 ml/trained_models/

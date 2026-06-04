@@ -107,16 +107,28 @@ export const NetworkGraph = () => {
     // IPs with enforcement
     const blacklistedIps = new Set(nodes.filter(n => n.isBlacklisted).map(n => n.id));
     const quarantinedIps = new Set(nodes.filter(n => n.isQuarantined).map(n => n.id));
+    const selfDeviceIp = nodes.find(n => n.isSelf)?.id;
 
     // Force simulation
     const simulation = d3.forceSimulation(nodes)
-      .force('link', d3.forceLink(links).id(d => d.id).distance(120))
-      .force('charge', d3.forceManyBody().strength(-300))
-      .force('center', d3.forceCenter(width / 2, height / 2))
-      .force('collision', d3.forceCollide().radius(40));
+      .force('link', d3.forceLink(links).id(d => d.id).distance(150))
+      .force('charge', d3.forceManyBody().strength(-400))
+      .force('collide', d3.forceCollide().radius(50));
+
+    // Zoom and Pan
+    const zoomGroup = svg.append('g').attr('class', 'zoom-group');
+    const zoom = d3.zoom()
+      .scaleExtent([0.2, 4])
+      .on('zoom', (event) => {
+        zoomGroup.attr('transform', event.transform);
+      });
+    svg.call(zoom);
+
+    // Initial zoom state - center and fit
+    svg.call(zoom.transform, d3.zoomIdentity.translate(width/2, height/2).scale(0.8));
 
     // Draw links — color edges based on enforcement
-    const link = svg.append('g')
+    const link = zoomGroup.append('g')
       .selectAll('line')
       .data(links)
       .join('line')
@@ -132,14 +144,14 @@ export const NetworkGraph = () => {
         const tgtId = typeof d.target === 'object' ? d.target.id : d.target;
         if (blacklistedIps.has(srcId) || blacklistedIps.has(tgtId)) return 'rgba(239,68,68,0.8)';
         if (quarantinedIps.has(srcId) || quarantinedIps.has(tgtId)) return 'rgba(239,68,68,0.5)';
-        if (d.edgeType === 'hub') return 'rgba(0,240,255,0.25)';
+        if (srcId === selfDeviceIp || tgtId === selfDeviceIp) return 'rgba(0,240,255,0.25)'; // Server edges
         return 'rgba(0,240,255,0.5)';
       })
       .attr('stroke-dasharray', d => {
         const srcId = typeof d.source === 'object' ? d.source.id : d.source;
         const tgtId = typeof d.target === 'object' ? d.target.id : d.target;
         if (blacklistedIps.has(srcId) || blacklistedIps.has(tgtId)) return '4,4';
-        if (d.edgeType === 'hub') return '6,4';
+        if (srcId === selfDeviceIp || tgtId === selfDeviceIp) return '6,4'; // Server edges
         return 'none';
       })
       .attr('class', d => {
@@ -150,7 +162,7 @@ export const NetworkGraph = () => {
       });
 
     // Draw nodes
-    const node = svg.append('g')
+    const node = zoomGroup.append('g')
       .selectAll('g')
       .data(nodes)
       .join('g')
