@@ -46,7 +46,11 @@ export const useAnomaly = () => {
     };
 
     const handleQuarantineAlert = async (alert) => {
-      setQuarantineAlerts(prev => [...prev, alert]);
+      setQuarantineAlerts(prev => {
+        // Don't duplicate
+        if (prev.some(a => a.ip === alert.ip)) return prev.map(a => a.ip === alert.ip ? alert : a);
+        return [...prev, alert];
+      });
 
       // Fetch blast radius for quarantined IP
       if (alert.ip) {
@@ -63,16 +67,11 @@ export const useAnomaly = () => {
           console.error('Failed to fetch blast radius:', e);
         }
       }
-
-      // Auto-dismiss after 60 seconds
-      setTimeout(() => {
-        setQuarantineAlerts(prev => prev.filter(a => a.timestamp !== alert.timestamp));
-      }, 60000);
+      // NO auto-dismiss — stays until admin resets
     };
 
     const handleQuarantineLifted = ({ ip }) => {
       setQuarantineAlerts(prev => prev.filter(a => a.ip !== ip));
-      // Remove from at-risk set
       setAtRiskIps(prev => {
         const next = new Set(prev);
         next.delete(ip);
@@ -90,11 +89,18 @@ export const useAnomaly = () => {
 
     const handleThreatReport = (report) => {
       setThreatReports(prev => {
-        // Replace if same IP, else append
         const exists = prev.find(r => r.ip === report.ip);
         if (exists) return prev.map(r => r.ip === report.ip ? report : r);
         return [...prev, report];
       });
+    };
+
+    const handleEnforcementReset = () => {
+      setScores([]);
+      setQuarantineAlerts([]);
+      setWarnings([]);
+      setThreatReports([]);
+      setAtRiskIps(new Set());
     };
 
     socket.on('anomaly:status', handleAnomalyStatus);
@@ -103,6 +109,7 @@ export const useAnomaly = () => {
     socket.on('quarantine:lifted', handleQuarantineLifted);
     socket.on('anomaly:warning', handleWarning);
     socket.on('anomaly:threat_report', handleThreatReport);
+    socket.on('enforcement:reset', handleEnforcementReset);
 
     return () => {
       socket.off('anomaly:status', handleAnomalyStatus);
@@ -111,6 +118,7 @@ export const useAnomaly = () => {
       socket.off('quarantine:lifted', handleQuarantineLifted);
       socket.off('anomaly:warning', handleWarning);
       socket.off('anomaly:threat_report', handleThreatReport);
+      socket.off('enforcement:reset', handleEnforcementReset);
     };
   }, [socket]);
 

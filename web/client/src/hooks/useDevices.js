@@ -96,7 +96,7 @@ export const useDevices = () => {
     const handleBlacklisted = (data) => {
       setDevices(prev => prev.map(device => {
         if (device.ip === data.ip) {
-          return { ...device, blacklisted: true, blastRadiusTier: 1 };
+          return { ...device, blacklisted: true, blastRadiusTier: 1, status: 'blacklisted' };
         }
         return device;
       }));
@@ -111,9 +111,19 @@ export const useDevices = () => {
       }));
     };
 
+    const handleSlowChat = (data) => {
+      setDevices(prev => prev.map(device => {
+        if (device.ip === data.ip) {
+          return { ...device, blastRadiusTier: 3, slowChatUntil: data.slowChatUntil };
+        }
+        return device;
+      }));
+    };
+
     const handleEnforcementReset = () => {
       setDevices(prev => prev.map(device => ({
-        ...device, blacklisted: false, isQuarantined: false, blastRadiusTier: null
+        ...device, blacklisted: false, isQuarantined: false, blastRadiusTier: null,
+        slowChatUntil: null, threatSummary: null, status: device.connected ? 'online' : 'offline'
       })));
       fetchDevices();
     };
@@ -128,6 +138,7 @@ export const useDevices = () => {
     socket.on('connection:status', handleConnectionStatus);
     socket.on('enforcement:blacklisted', handleBlacklisted);
     socket.on('enforcement:quarantined', handleQuarantined);
+    socket.on('enforcement:slow_chat', handleSlowChat);
     socket.on('enforcement:reset', handleEnforcementReset);
 
     return () => {
@@ -138,6 +149,7 @@ export const useDevices = () => {
       socket.off('connection:status', handleConnectionStatus);
       socket.off('enforcement:blacklisted', handleBlacklisted);
       socket.off('enforcement:quarantined', handleQuarantined);
+      socket.off('enforcement:slow_chat', handleSlowChat);
       socket.off('enforcement:reset', handleEnforcementReset);
     };
   }, [socket, fetchDevices]);

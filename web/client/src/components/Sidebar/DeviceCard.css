@@ -105,6 +105,59 @@
   50% { transform: scale(1.1); }
 }
 
+/* ─── Enforcement States ──────────────────────────────────────────────────── */
+
+.device-card.blacklisted {
+  opacity: 0.85;
+  border-left: 3px solid #ef4444;
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.device-card.blacklisted .device-avatar {
+  border: 2px solid #ef4444;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.5);
+  animation: blacklist-pulse 2s ease-in-out infinite;
+}
+
+.device-card.quarantined {
+  border-left: 3px solid #ef4444;
+  background: rgba(239, 68, 68, 0.04);
+}
+
+.device-card.quarantined .device-avatar {
+  border: 2px solid #ef4444;
+}
+
+.device-card.slow-chat {
+  border-left: 3px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.04);
+}
+
+.device-card.slow-chat .device-avatar {
+  border: 2px solid #f59e0b;
+}
+
+.enforcement-avatar {
+  font-size: 16px !important;
+  color: #fff !important;
+}
+
+.enforcement-emoji-overlay {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  font-size: 12px;
+}
+
+@keyframes blacklist-pulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.4); }
+  50% { box-shadow: 0 0 16px rgba(239, 68, 68, 0.8), 0 0 24px rgba(255, 255, 255, 0.2); }
+}
+
+.text-warning-subtle {
+  color: #f59e0b;
+}
+
 /* ─── Responsive: Compact mode for narrow sidebar ────────────────────────── */
 
 @media (max-width: 600px) {

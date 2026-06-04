@@ -128,6 +128,17 @@ export const appealQuarantine = (ip) => api.post('/quarantine/appeal', { ip }).t
 // ─── Admin ───────────────────────────────────────────────────────────────────
 export const getAdminStats = () => api.get('/admin/stats').then(r => r.data);
 export const getAdminTraffic = (limit = 100) => api.get('/admin/traffic', { params: { limit } }).then(r => r.data);
+export const resetLastHour = () => api.post('/admin/reset-last-hour').then(r => r.data);
+export const resetEnforcement = () => api.post('/admin/reset-enforcement').then(r => r.data);
+export const getAdminReports = () => api.get('/admin/reports').then(r => r.data).catch(() => []);
+export const adminReportAction = (id, action, adminNotes) =>
+  api.post(`/admin/reports/${id}/action`, { action, adminNotes }).then(r => r.data);
+export const getAdminIncidents = () => api.get('/admin/incidents').then(r => r.data).catch(() => []);
+export const adminLogin = (password) => api.post('/admin/login', { password }).then(r => r.data);
+
+// ─── Script Reports ──────────────────────────────────────────────────────────
+export const submitScriptReport = (reporterIp, reportedIp, files, reason) =>
+  api.post('/report/script', { reporterIp, reportedIp, files, reason }).then(r => r.data);
 
 // Export helper
 export { getVirtualIp };

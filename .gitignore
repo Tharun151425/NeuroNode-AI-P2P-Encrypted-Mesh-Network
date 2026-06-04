@@ -60,3 +60,4 @@ ml/trained_models/
 *.pyc
 __pycache__/
 *.md
+TestCodes/

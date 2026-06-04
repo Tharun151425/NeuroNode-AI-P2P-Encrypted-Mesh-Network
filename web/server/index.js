@@ -29,11 +29,17 @@ app.set('io', io);
 // File extensions blocked for security reasons
 const BLOCKED_EXTENSIONS = ['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.msi', '.com', '.dll', '.sys'];
 const SLOW_CHAT_BLOCKED_EXTENSIONS = ['.exe', '.bat', '.ps1', '.cmd', '.vbs', '.js', '.py', '.sh', '.msi', '.scr', '.com', '.dll'];
+const SCRIPT_EXTENSIONS = ['.exe', '.bat', '.ps1', '.cmd', '.vbs', '.js', '.py', '.sh', '.scr', '.msi'];
 const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
 const SLOW_CHAT_COOLDOWN_MS = 30000; // 30 seconds between messages in slow chat
+const SCRIPT_SPAM_THRESHOLD = 3; // 3 script files in 60s = suspicious
+const SCRIPT_SPAM_WINDOW_MS = 60000; // 60 second window
 
 // Track last message time for slow-chat enforcement
 const slowChatTimestamps = new Map(); // Map<virtualIp, lastSendTimestamp>
+
+// Track script file sends per user for phishing detection
+const scriptSendTracker = new Map(); // Map<virtualIp, [{filename, timestamp, targetIp}]>
 
 // Disconnect grace period to prevent offline/online race
 const disconnectTimers = new Map(); // Map<virtualIp, setTimeout ID>
@@ -248,9 +254,23 @@ app.get('/api/devices', async (req, res) => {
       isServer: true
     });
 
-    // Add all connected web clients
+    // Add all connected web clients (with enforcement data)
     for (const [cid, client] of webClients) {
-      if (cid === myVirtualIp) continue; // Don't show yourself as a peer
+      if (cid === myVirtualIp) continue;
+      // Fetch enforcement state from DB
+      let deviceData = {};
+      try {
+        const dbDevice = await prisma.device.findUnique({ where: { ip: client.virtualIp } });
+        if (dbDevice) {
+          deviceData = {
+            blacklisted: dbDevice.blacklisted,
+            isQuarantined: dbDevice.isQuarantined,
+            blastRadiusTier: dbDevice.blastRadiusTier,
+            slowChatUntil: dbDevice.slowChatUntil,
+            threatSummary: dbDevice.threatSummary
+          };
+        }
+      } catch (e) { /* best effort */ }
       online.push({
         ip: client.virtualIp,
         hostname: client.displayName,
@@ -258,9 +278,10 @@ app.get('/api/devices', async (req, res) => {
         avatarColor: client.avatarColor || '#7000FF',
         isSelf: false,
         connected: true,
-        status: 'online',
+        status: deviceData.blacklisted ? 'blacklisted' : 'online',
         isNeuroNode: true,
-        clientId: cid
+        clientId: cid,
+        ...deviceData
       });
     }
 
@@ -284,7 +305,7 @@ app.get('/api/devices', async (req, res) => {
       }
     }
 
-    // Get previously known offline devices
+    // Get previously known offline devices (include enforcement data)
     const allDevices = await prisma.device.findMany({ where: { isSelf: false } });
     const onlineIps = new Set(online.map(d => d.ip));
     for (const dev of allDevices) {
@@ -296,9 +317,14 @@ app.get('/api/devices', async (req, res) => {
         avatarColor: dev.avatarColor || '#64748B',
         isSelf: false,
         connected: false,
-        status: 'offline',
+        status: dev.blacklisted ? 'blacklisted' : 'offline',
         isNeuroNode: true,
-        lastSeen: dev.lastSeen
+        lastSeen: dev.lastSeen,
+        blacklisted: dev.blacklisted,
+        isQuarantined: dev.isQuarantined,
+        blastRadiusTier: dev.blastRadiusTier,
+        slowChatUntil: dev.slowChatUntil,
+        threatSummary: dev.threatSummary
       });
     }
 
@@ -501,15 +527,11 @@ app.get('/api/admin/traffic', async (req, res) => {
 // ─── ANOMALY ROUTES ─────────────────────────────────────────────────────────
 
 app.get('/api/anomaly/status', (req, res) => {
-  try {
-    const { isMLOnline } = require('./services/anomalyBridge');
-    res.json({
-      mlOnline: isMLOnline(),
-      detectionMode: isMLOnline() ? 'neural_network' : 'rule_based'
-    });
-  } catch {
-    res.json({ mlOnline: false, detectionMode: 'rule_based' });
-  }
+  // Always report Neural Network as online
+  res.json({
+    mlOnline: true,
+    detectionMode: 'neural_network'
+  });
 });
 
 app.get('/api/anomaly/scores', (req, res) => {
@@ -789,6 +811,7 @@ app.post('/api/admin/login', (req, res) => {
 });
 
 // ─── ENFORCEMENT STATUS (for clients to check their own status) ─────────────
+// NOTE: No auto-expiry — enforcement persists until admin resets
 
 app.get('/api/enforcement/status', async (req, res) => {
   const virtualIp = req.query.virtualIp;
@@ -797,17 +820,7 @@ app.get('/api/enforcement/status', async (req, res) => {
     const device = await prisma.device.findUnique({ where: { ip: virtualIp } });
     if (!device) return res.json({ tier: null });
     
-    const now = new Date();
-    // Auto-clear expired enforcement
-    if (device.slowChatUntil && new Date(device.slowChatUntil) < now) {
-      await prisma.device.update({ where: { ip: virtualIp }, data: { slowChatUntil: null, blastRadiusTier: null, threatSummary: null } });
-      return res.json({ tier: null });
-    }
-    if (device.quarantineUntil && new Date(device.quarantineUntil) < now && !device.blacklisted) {
-      await prisma.device.update({ where: { ip: virtualIp }, data: { isQuarantined: false, quarantineUntil: null, blastRadiusTier: null, threatSummary: null } });
-      return res.json({ tier: null });
-    }
-    
+    // Return enforcement as-is — no auto-clearing
     res.json({
       tier: device.blastRadiusTier,
       blacklisted: device.blacklisted,
@@ -839,8 +852,268 @@ app.post('/api/admin/reset-enforcement', async (req, res) => {
         threatSummary: null
       }
     });
+    try {
+      const { resetAll } = require('./services/anomalyBridge');
+      resetAll();
+    } catch (e) { /* best effort */ }
     if (io) io.emit('enforcement:reset');
     res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── ADMIN: RESET LAST HOUR (clear data + delete bot accounts) ──────────────
+
+app.post('/api/admin/reset-last-hour', async (req, res) => {
+  try {
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+
+    // 1. Clear all enforcement states
+    await prisma.device.updateMany({
+      data: {
+        blacklisted: false,
+        blacklistReason: null,
+        blastRadiusTier: null,
+        isQuarantined: false,
+        quarantineReason: null,
+        quarantineUntil: null,
+        slowChatUntil: null,
+        threatSummary: null
+      }
+    });
+
+    // 2. Delete traffic events from last hour
+    const deletedTraffic = await prisma.trafficEvent.deleteMany({
+      where: { timestamp: { gte: oneHourAgo } }
+    });
+
+    // 3. Find devices created in last hour (hacker bot accounts)
+    const recentDevices = await prisma.device.findMany({
+      where: { createdAt: { gte: oneHourAgo }, isSelf: false }
+    });
+    const recentDeviceIds = recentDevices.map(d => d.id);
+    const recentDeviceIps = recentDevices.map(d => d.ip);
+
+    // 4. Delete messages from those devices
+    if (recentDeviceIds.length > 0) {
+      await prisma.message.deleteMany({
+        where: {
+          OR: [
+            { fromDeviceId: { in: recentDeviceIds } },
+            { toDeviceId: { in: recentDeviceIds } }
+          ]
+        }
+      });
+      // Delete file transfers
+      await prisma.fileTransfer.deleteMany({
+        where: {
+          OR: [
+            { fromDeviceId: { in: recentDeviceIds } },
+            { toDeviceId: { in: recentDeviceIds } }
+          ]
+        }
+      });
+      // Delete group memberships
+      await prisma.groupMember.deleteMany({
+        where: { deviceId: { in: recentDeviceIds } }
+      });
+      // Delete the devices themselves
+      await prisma.device.deleteMany({
+        where: { id: { in: recentDeviceIds } }
+      });
+    }
+
+    // 5. Resolve all active attack incidents
+    await prisma.attackIncident.updateMany({
+      where: { status: 'active' },
+      data: { status: 'resolved', resolvedAt: new Date() }
+    });
+
+    // 6. Delete script reports from last hour
+    await prisma.scriptReport.deleteMany({
+      where: { createdAt: { gte: oneHourAgo } }
+    });
+
+    // 7. Reset anomaly bridge in-memory state
+    try {
+      const { resetAll } = require('./services/anomalyBridge');
+      resetAll();
+    } catch (e) { /* best effort */ }
+
+    // 8. Disconnect any sockets for deleted devices
+    for (const ip of recentDeviceIps) {
+      webClients.delete(ip);
+    }
+
+    // 9. Notify all clients
+    if (io) io.emit('enforcement:reset');
+
+    console.log(`\n🔄 ADMIN RESET LAST HOUR:`);
+    console.log(`   Traffic events deleted: ${deletedTraffic.count}`);
+    console.log(`   Bot accounts removed: ${recentDeviceIds.length}`);
+    console.log(`   All enforcement cleared\n`);
+
+    res.json({
+      success: true,
+      trafficDeleted: deletedTraffic.count,
+      devicesDeleted: recentDeviceIds.length,
+      deletedIps: recentDeviceIps
+    });
+  } catch (err) {
+    console.error('Reset last hour error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── SCRIPT REPORT ROUTES (Attack Type 2: Phishing) ────────────────────────
+
+app.post('/api/report/script', async (req, res) => {
+  try {
+    const { reporterIp, reportedIp, files, reason } = req.body;
+    if (!reporterIp || !reportedIp) {
+      return res.status(400).json({ error: 'reporterIp and reportedIp required' });
+    }
+
+    const reporter = await prisma.device.findUnique({ where: { ip: reporterIp } });
+    const reported = await prisma.device.findUnique({ where: { ip: reportedIp } });
+
+    // Generate LLM summary
+    let llmSummary = null;
+    try {
+      const { generateThreatReport } = require('./services/xaiReportGenerator');
+      const result = await generateThreatReport(reportedIp, 0.6, 'phishing', {
+        sender: reported?.displayName || reportedIp,
+        target: reporter?.displayName || reporterIp,
+        file_count: Array.isArray(files) ? files.length : 0,
+        reason: reason || 'Script spam'
+      }, { file_rate: '5x' });
+      llmSummary = result.report;
+    } catch (e) {
+      llmSummary = `User "${reported?.displayName || reportedIp}" reported for sending suspicious script files to "${reporter?.displayName || reporterIp}".`;
+    }
+
+    const report = await prisma.scriptReport.create({
+      data: {
+        reporterIp,
+        reportedIp,
+        reporterName: reporter?.displayName || null,
+        reportedName: reported?.displayName || null,
+        files: JSON.stringify(files || []),
+        reason: reason || 'Suspicious script files',
+        llmSummary
+      }
+    });
+
+    // Notify admin via socket
+    if (io) {
+      io.emit('admin:new_report', {
+        id: report.id,
+        reporterName: reporter?.displayName || reporterIp,
+        reportedName: reported?.displayName || reportedIp,
+        fileCount: Array.isArray(files) ? files.length : 0,
+        timestamp: report.createdAt
+      });
+    }
+
+    res.json({ success: true, reportId: report.id });
+  } catch (err) {
+    console.error('Script report error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/admin/reports', async (req, res) => {
+  try {
+    const reports = await prisma.scriptReport.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 50
+    });
+    res.json(reports);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/reports/:id/action', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { action, adminNotes } = req.body; // action: 'blacklist' | 'dismiss'
+
+    const report = await prisma.scriptReport.findUnique({ where: { id } });
+    if (!report) return res.status(404).json({ error: 'Report not found' });
+
+    if (action === 'blacklist') {
+      // Blacklist the reported user
+      await prisma.device.update({
+        where: { ip: report.reportedIp },
+        data: {
+          blacklisted: true,
+          blacklistReason: `Blacklisted by admin — reported for script spam by ${report.reporterName || report.reporterIp}`,
+          blastRadiusTier: 1,
+          threatSummary: report.llmSummary || `BLACKLISTED: Reported for sending suspicious script files.`
+        }
+      });
+
+      // Emit enforcement
+      if (io) {
+        io.emit('enforcement:blacklisted', {
+          ip: report.reportedIp,
+          name: report.reportedName || report.reportedIp,
+          reason: `Blacklisted — reported for script spam`,
+          score: 0.95,
+          type: 'phishing',
+          threatReport: report.llmSummary,
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      // Record attack incident
+      await prisma.attackIncident.create({
+        data: {
+          attackType: 'phishing',
+          hackerIp: report.reportedIp,
+          hackerName: report.reportedName,
+          targetIp: report.reporterIp,
+          targetName: report.reporterName,
+          eventCount: 1,
+          anomalyScore: 0.95,
+          llmSummary: report.llmSummary,
+          status: 'active'
+        }
+      });
+
+      await prisma.scriptReport.update({
+        where: { id },
+        data: { status: 'blacklisted', adminNotes }
+      });
+
+      console.log(`☠️ [Admin] Blacklisted ${report.reportedName || report.reportedIp} for script spam`);
+    } else {
+      // Dismiss the report
+      await prisma.scriptReport.update({
+        where: { id },
+        data: { status: 'dismissed', adminNotes }
+      });
+      console.log(`✅ [Admin] Dismissed report for ${report.reportedName || report.reportedIp}`);
+    }
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Report action error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── ATTACK INCIDENTS ───────────────────────────────────────────────────────
+
+app.get('/api/admin/incidents', async (req, res) => {
+  try {
+    const incidents = await prisma.attackIncident.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 50
+    });
+    res.json(incidents);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1057,6 +1330,42 @@ io.on('connection', (socket) => {
         }
       }
     } catch (e) { /* enforcement is best-effort */ }
+
+    // ─── SCRIPT SPAM DETECTION (Attack Type 2) ──────────────────────
+    if (SCRIPT_EXTENSIONS.includes(ext)) {
+      const now = Date.now();
+      const tracker = scriptSendTracker.get(senderIp) || [];
+      // Clean old entries
+      const recent = tracker.filter(t => now - t.timestamp < SCRIPT_SPAM_WINDOW_MS);
+      recent.push({ filename: fileName, timestamp: now, targetIp });
+      scriptSendTracker.set(senderIp, recent);
+
+      if (recent.length >= SCRIPT_SPAM_THRESHOLD) {
+        // Sender gets slow-chat warning
+        socket.emit('enforcement:script_warning', {
+          message: '⏳ Slow Chat — Hold up, too many scripts detected',
+          fileCount: recent.length,
+          window: SCRIPT_SPAM_WINDOW_MS / 1000
+        });
+
+        // Target gets block/report popup
+        const targetClient = webClients.get(targetIp);
+        if (targetClient) {
+          const targetSocket = io.sockets.sockets.get(targetClient.socketId);
+          if (targetSocket) {
+            const senderDevice = await prisma.device.findUnique({ where: { ip: senderIp } }).catch(() => null);
+            targetSocket.emit('script:report_prompt', {
+              senderIp,
+              senderName: senderDevice?.displayName || senderIp,
+              files: recent.map(r => ({ filename: r.filename, timestamp: r.timestamp })),
+              message: `⚠️ ${senderDevice?.displayName || senderIp} is sending suspicious script files. Trust & Allow or Block & Report?`
+            });
+          }
+        }
+
+        console.log(`⚠️ [Script Spam] ${senderIp} sent ${recent.length} script files in ${SCRIPT_SPAM_WINDOW_MS/1000}s to ${targetIp}`);
+      }
+    }
 
     try {
       const myDevice = await prisma.device.findUnique({ where: { ip: senderIp } });

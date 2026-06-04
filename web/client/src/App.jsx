@@ -10,6 +10,7 @@ import { AdminDashboard } from './components/Admin/AdminDashboard';
 import { AdminLogin } from './components/Admin/AdminLogin';
 import { Onboarding } from './components/Onboarding/Onboarding';
 import { EnforcementPopup } from './components/common/EnforcementPopup';
+import { ScriptWarningPopup } from './components/common/ScriptWarningPopup';
 import { useDevices } from './hooks/useDevices';
 import { useChat } from './hooks/useChat';
 import { useTransfer } from './hooks/useTransfer';
@@ -32,6 +33,7 @@ function App() {
   const [adminAuthed, setAdminAuthed] = useState(false); // Admin portal login state
   const [unreadCounts, setUnreadCounts] = useState({});
   const [showSettings, setShowSettings] = useState(false);
+  const [scriptWarning, setScriptWarning] = useState(null);
   const activeIpRef = useRef(activeIp);
 
   const { socket, isConnected } = useSocket();
@@ -82,7 +84,7 @@ function App() {
     }
   }, [activeIp]);
 
-  // Listen for incoming messages to track unreads
+  // Listen for incoming messages to track unreads + script warnings
   useEffect(() => {
     if (!socket) return;
     const handleUnreadMessage = (msg) => {
@@ -93,8 +95,15 @@ function App() {
         }));
       }
     };
+    const handleScriptWarning = (data) => {
+      setScriptWarning(data);
+    };
     socket.on('chat:message', handleUnreadMessage);
-    return () => socket.off('chat:message', handleUnreadMessage);
+    socket.on('script:report_prompt', handleScriptWarning);
+    return () => {
+      socket.off('chat:message', handleUnreadMessage);
+      socket.off('script:report_prompt', handleScriptWarning);
+    };
   }, [socket]);
 
   // Check auth state on mount
@@ -224,6 +233,12 @@ function App() {
         onDismiss={enforcement.dismissPopup}
       />
 
+      {/* Script Warning Popup */}
+      <ScriptWarningPopup
+        data={scriptWarning}
+        onDismiss={() => setScriptWarning(null)}
+      />
+
       {/* Sidebar */}
       <div className="app-sidebar glass-panel">
         <div className="tab-nav">
@@ -323,6 +338,7 @@ function App() {
                 />
                 <ChatInput
                   activeIp={activeIp}
+                  activeDevice={activeDevice}
                   onSendMessage={sendMessage}
                   onSendClipboard={sendClipboardData}
                   onSendFile={sendSingleFile}

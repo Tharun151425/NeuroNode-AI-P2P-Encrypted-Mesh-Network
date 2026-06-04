@@ -12,7 +12,7 @@ const EXPIRY_OPTIONS = [
   { label: '1 week', value: 604800 },
 ];
 
-export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile, onSendBatchFiles, uploadStatus, onClearUploadStatus, enforcement }) => {
+export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboard, onSendFile, onSendBatchFiles, uploadStatus, onClearUploadStatus, enforcement }) => {
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isSpoiler, setIsSpoiler] = useState(false);
@@ -114,6 +114,20 @@ export const ChatInput = ({ activeIp, onSendMessage, onSendClipboard, onSendFile
           <AlertTriangle size={12} />
           <span>Slow Chat: 1 msg / 30s</span>
           {cooldown > 0 && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>⏳ {cooldown}s</span>}
+        </div>
+      )}
+
+      {/* Target enforcement warning banner */}
+      {!isBlocked && activeDevice?.blastRadiusTier === 3 && (
+        <div className="chat-warning-bar" style={{ borderRadius: 6, margin: '0 0 6px' }}>
+          <AlertTriangle size={14} />
+          <span>⚠️ This user is compromised — chat restricted</span>
+        </div>
+      )}
+      {!isBlocked && (activeDevice?.blacklisted || activeDevice?.isQuarantined) && (
+        <div className="chat-warning-bar" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', color: '#fca5a5', borderRadius: 6, margin: '0 0 6px' }}>
+          <Lock size={14} />
+          <span>This user is currently blocked from receiving messages.</span>
         </div>
       )}
 

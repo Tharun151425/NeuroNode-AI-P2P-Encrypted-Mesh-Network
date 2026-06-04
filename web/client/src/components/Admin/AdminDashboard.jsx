@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { getAdminStats, getAdminTraffic } from '../../services/api';
+import { getAdminStats, getAdminTraffic, resetLastHour, getAdminReports, adminReportAction, getAdminIncidents } from '../../services/api';
 import { useAnomaly } from '../../hooks/useAnomaly';
 import {
   BarChart3, Users, MessageSquare, FileText, Shield,
   AlertTriangle, Clock, Wifi, Server, Activity, RefreshCw,
-  Brain, Zap, Lock, Eye
+  Brain, Zap, Lock, Eye, Trash2, CheckCircle, XCircle
 } from 'lucide-react';
 import './AdminDashboard.css';
 
@@ -13,26 +13,55 @@ const COLORS = ['#00F0FF', '#7000FF', '#22c55e', '#f59e0b', '#ef4444', '#ec4899'
 export const AdminDashboard = () => {
   const [stats, setStats] = useState(null);
   const [traffic, setTraffic] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [incidents, setIncidents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [isResetting, setIsResetting] = useState(false);
   const intervalRef = useRef(null);
 
   const { scores, mlOnline, detectionMode, quarantineAlerts, threatReports, atRiskIps } = useAnomaly();
 
   const fetchData = async () => {
     try {
-      const [statsData, trafficData] = await Promise.all([
+      const [statsData, trafficData, reportsData, incidentsData] = await Promise.all([
         getAdminStats(),
-        getAdminTraffic(200)
+        getAdminTraffic(200),
+        getAdminReports(),
+        getAdminIncidents()
       ]);
       setStats(statsData);
       setTraffic(Array.isArray(trafficData) ? trafficData : []);
+      setReports(Array.isArray(reportsData) ? reportsData : []);
+      setIncidents(Array.isArray(incidentsData) ? incidentsData : []);
       setError(null);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResetLastHour = async () => {
+    if (!window.confirm('Are you sure you want to clear the last hour of data (including bot accounts and traffic)?')) return;
+    setIsResetting(true);
+    try {
+      await resetLastHour();
+      await fetchData();
+    } catch (e) {
+      alert('Failed to reset: ' + e.message);
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
+  const handleReportAction = async (id, action) => {
+    try {
+      await adminReportAction(id, action, 'Processed from dashboard');
+      await fetchData();
+    } catch (e) {
+      alert('Action failed: ' + e.message);
     }
   };
 
@@ -73,6 +102,14 @@ export const AdminDashboard = () => {
           >
             <RefreshCw size={14} className={autoRefresh ? 'spin' : ''} />
             {autoRefresh ? 'Live' : 'Paused'}
+          </button>
+          <button
+            className="btn-danger-outline"
+            onClick={handleResetLastHour}
+            disabled={isResetting}
+          >
+            <Trash2 size={14} />
+            {isResetting ? 'Resetting...' : 'Reset Last Hour'}
           </button>
           <span className="uptime-badge">
             <Server size={12} /> Uptime: {formatUptime(stats.serverUptime)}
@@ -316,6 +353,75 @@ export const AdminDashboard = () => {
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* User Reports & Incidents */}
+      <div className="admin-charts-row">
+        <div className="admin-chart-card glass-panel">
+          <h3><Shield size={16} /> User Reports ({reports.filter(r => r.status === 'pending').length} Pending)</h3>
+          <div className="reports-list scrollbar-hide">
+            {reports.length === 0 ? (
+              <p className="no-data">No user reports.</p>
+            ) : (
+              reports.map(report => (
+                <div key={report.id} className="report-card">
+                  <div className="report-header">
+                    <span className={`status-badge ${report.status}`}>{report.status}</span>
+                    <span className="text-muted">{new Date(report.createdAt).toLocaleString()}</span>
+                  </div>
+                  <div className="report-body">
+                    <p><strong>Reporter:</strong> {report.reporterName || report.reporterIp}</p>
+                    <p><strong>Target:</strong> {report.reportedName || report.reportedIp}</p>
+                    <p><strong>Reason:</strong> {report.reason}</p>
+                    {report.llmSummary && (
+                      <div className="report-llm-summary">
+                        <Brain size={14} /> <span>{report.llmSummary}</span>
+                      </div>
+                    )}
+                  </div>
+                  {report.status === 'pending' && (
+                    <div className="report-actions">
+                      <button className="btn-success" onClick={() => handleReportAction(report.id, 'dismiss')}>
+                        <CheckCircle size={14} /> Dismiss
+                      </button>
+                      <button className="btn-danger" onClick={() => handleReportAction(report.id, 'blacklist')}>
+                        <XCircle size={14} /> Blacklist Target
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="admin-chart-card glass-panel">
+          <h3><AlertTriangle size={16} /> Attack Incidents ({incidents.filter(i => i.status === 'active').length} Active)</h3>
+          <div className="reports-list scrollbar-hide">
+            {incidents.length === 0 ? (
+              <p className="no-data">No recorded attack incidents.</p>
+            ) : (
+              incidents.map(inc => (
+                <div key={inc.id} className="report-card">
+                  <div className="report-header">
+                    <span className={`status-badge ${inc.status === 'active' ? 'danger' : 'success'}`}>{inc.status}</span>
+                    <span className="text-muted">{new Date(inc.createdAt).toLocaleString()}</span>
+                  </div>
+                  <div className="report-body">
+                    <p><strong>Type:</strong> <span className="threat-type-badge">{inc.attackType}</span></p>
+                    <p><strong>Attacker:</strong> {inc.hackerName || inc.hackerIp}</p>
+                    <p><strong>Target:</strong> {inc.targetName || inc.targetIp || 'Network'}</p>
+                    {inc.llmSummary && (
+                      <div className="report-llm-summary">
+                        <Brain size={14} /> <span>{inc.llmSummary}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
 

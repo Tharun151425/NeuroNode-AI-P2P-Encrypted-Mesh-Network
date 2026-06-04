@@ -147,9 +147,43 @@ model TrafficEvent {
   frequency     Float?   // msgs/sec from this source in rolling window
   isAnomalous   Boolean  @default(false) // Ground truth label (for training)
   anomalyScore  Float?   // ML prediction score 0.0 - 1.0
-  anomalyType   String?  // "worm" | "exfiltration" | "ddos" | null
+  anomalyType   String?  // "worm" | "exfiltration" | "ddos" | "mitm" | null
   timestamp     DateTime @default(now())
 
   @@index([sourceIp, timestamp])
   @@index([timestamp])
+}
+
+// ─── SCRIPT SPAM REPORTS (Attack Type 2: Phishing) ──────────────────────────
+
+model ScriptReport {
+  id           String   @id @default(uuid())
+  reporterIp   String
+  reportedIp   String
+  reporterName String?
+  reportedName String?
+  files        String   // JSON array of {filename, size, downloadUrl}
+  reason       String?
+  llmSummary   String?
+  status       String   @default("pending") // "pending" | "reviewed" | "blacklisted" | "dismissed"
+  adminNotes   String?
+  createdAt    DateTime @default(now())
+}
+
+// ─── ATTACK INCIDENTS (All attack types tracked) ────────────────────────────
+
+model AttackIncident {
+  id            String    @id @default(uuid())
+  attackType    String    // "worm" | "phishing" | "mitm"
+  hackerIp      String
+  hackerName    String?
+  targetIp      String
+  targetName    String?
+  firstContacts String?   // JSON array of IPs
+  eventCount    Int       @default(0)
+  anomalyScore  Float?
+  llmSummary    String?
+  status        String    @default("active") // "active" | "resolved"
+  createdAt     DateTime  @default(now())
+  resolvedAt    DateTime?
 }
