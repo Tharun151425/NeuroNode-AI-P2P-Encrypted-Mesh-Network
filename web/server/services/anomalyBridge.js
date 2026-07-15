@@ -14,6 +14,19 @@
 
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
+const os = require('os');
+
+// Get server's own IP (immune from all enforcement)
+function getServerIp() {
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+        for (const net of nets[name]) {
+            if (net.family === 'IPv4' && !net.internal) return net.address;
+        }
+    }
+    return '127.0.0.1';
+}
+const SERVER_IP = getServerIp();
 
 // ─── CONFIGURATION ──────────────────────────────────────────────────────────
 
@@ -357,10 +370,10 @@ async function handleBlastRadiusCascade(hackerIp, score, type, eventCount) {
         });
 
         for (const msg of contactEvents) {
-            if (msg.fromDevice.ip !== primaryTargetIp && msg.fromDevice.ip !== hackerIp) {
+            if (msg.fromDevice.ip !== primaryTargetIp && msg.fromDevice.ip !== hackerIp && msg.fromDevice.ip !== SERVER_IP) {
                 firstContactIps.add(msg.fromDevice.ip);
             }
-            if (msg.toDevice.ip !== primaryTargetIp && msg.toDevice.ip !== hackerIp) {
+            if (msg.toDevice.ip !== primaryTargetIp && msg.toDevice.ip !== hackerIp && msg.toDevice.ip !== SERVER_IP) {
                 firstContactIps.add(msg.toDevice.ip);
             }
         }
@@ -379,10 +392,10 @@ async function handleBlastRadiusCascade(hackerIp, score, type, eventCount) {
         });
 
         for (const evt of trafficContacts) {
-            if (evt.sourceIp !== primaryTargetIp && evt.sourceIp !== hackerIp) {
+            if (evt.sourceIp !== primaryTargetIp && evt.sourceIp !== hackerIp && evt.sourceIp !== SERVER_IP) {
                 firstContactIps.add(evt.sourceIp);
             }
-            if (evt.destIp && evt.destIp !== primaryTargetIp && evt.destIp !== hackerIp) {
+            if (evt.destIp && evt.destIp !== primaryTargetIp && evt.destIp !== hackerIp && evt.destIp !== SERVER_IP) {
                 firstContactIps.add(evt.destIp);
             }
         }
@@ -453,7 +466,7 @@ async function handleBlastRadiusCascade(hackerIp, score, type, eventCount) {
 
             for (const msg of secondMsgs) {
                 const otherIp = msg.fromDevice.ip === firstIp ? msg.toDevice.ip : msg.fromDevice.ip;
-                if (otherIp && !firstContactIps.has(otherIp) && otherIp !== primaryTargetIp && otherIp !== hackerIp) {
+                if (otherIp && !firstContactIps.has(otherIp) && otherIp !== primaryTargetIp && otherIp !== hackerIp && otherIp !== SERVER_IP) {
                     secondContactIps.add(otherIp);
                 }
             }

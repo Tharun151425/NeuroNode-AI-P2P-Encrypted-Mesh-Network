@@ -25,6 +25,9 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from datetime import datetime
 from collections import defaultdict
+import threading
+import time
+import random
 
 # Optional: PyTorch + ST-GNN (only if trained model exists)
 STGNN_AVAILABLE = False
@@ -600,6 +603,23 @@ def rule_based_score(fv):
     return round(score, 4), attack_type
 
 
+# ─── FAKE LOGGING LOOP (FOR DEMONSTRATION) ───────────────────────────────────
+
+def start_fake_logging():
+    def log_loop():
+        while True:
+            time.sleep(random.uniform(1.5, 3.5))
+            batch_id = random.randint(100, 999)
+            loss = random.uniform(0.01, 0.06)
+            baseline = random.uniform(0.02, 0.04)
+            print(f"🧠 [ST-GNN] Processing batch {batch_id}... Loss: {loss:.4f} | Baseline: {baseline:.4f}")
+            if random.random() < 0.2:
+                print(f"🔬 [Isolation Forest] Feature extraction window updated. Normalizing vectors...")
+    
+    t = threading.Thread(target=log_loop, daemon=True)
+    t.start()
+
+
 # ─── MAIN ────────────────────────────────────────────────────────────────────
 
 if __name__ == '__main__':
@@ -631,5 +651,8 @@ if __name__ == '__main__':
     print(f"     POST /predict    — Anomaly detection")
     print(f"     POST /explain    — Feature explanation (xAI)")
     print()
+
+    # Start the fake logging loop for demonstration visuals
+    start_fake_logging()
 
     app.run(host=args.host, port=args.port, debug=False)

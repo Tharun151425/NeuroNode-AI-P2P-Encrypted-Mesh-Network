@@ -63,23 +63,29 @@ export const EnforcementPopup = ({ tier, threatSummary, cooldownRemaining, quara
   }
 
   if (tier === 3) {
-    // SLOW CHAT — yellow banner
+    // SLOW CHAT — yellow banner: you're a contact of a victim
     return (
       <div className="enforcement-banner enforcement-slowchat">
         <button className="enforcement-banner-dismiss" onClick={onDismiss}>×</button>
         <div className="enforcement-banner-header">
           <AlertTriangle size={20} />
-          <h3>SLOW CHAT MODE</h3>
+          <h3>⏳ SLOW CHAT MODE — CONTACT PROTECTION</h3>
         </div>
-        <p className="enforcement-banner-body">{threatSummary}</p>
+        <p className="enforcement-banner-body">
+          {threatSummary || 'You were recently in contact with a quarantined user who was under attack. As a precautionary measure, your messaging is temporarily restricted.'}
+        </p>
         <div className="enforcement-banner-rules">
           <div className="rule-item">
             <Clock size={12} />
-            <span>Limited to 1 message per 30 seconds</span>
+            <span>Others messaging you are limited to <strong>1 message per 30-60 seconds</strong></span>
           </div>
           <div className="rule-item">
             <Shield size={12} />
-            <span>Script files (.exe, .bat, .ps1, .js, .py) blocked</span>
+            <span>File transfers limited to <strong>2 safe files</strong> (.pdf, .png, .jpg, .txt only)</span>
+          </div>
+          <div className="rule-item">
+            <AlertTriangle size={12} />
+            <span>Script files (.exe, .bat, .ps1, .js, .py) are <strong>blocked</strong></span>
           </div>
           {cooldownRemaining > 0 && (
             <div className="cooldown-badge">
@@ -87,9 +93,12 @@ export const EnforcementPopup = ({ tier, threatSummary, cooldownRemaining, quara
             </div>
           )}
         </div>
+        <p className="enforcement-banner-reason">
+          This restriction exists because an attack was detected on a mutual contact. It protects you from potential lateral spread of the threat. Restrictions will be lifted when the admin clears the incident.
+        </p>
         {slowChatUntil && (
           <div className="enforcement-timer-small">
-            Restrictions until: {new Date(slowChatUntil).toLocaleTimeString()}
+            ℹ️ Restrictions active until admin intervention
           </div>
         )}
       </div>

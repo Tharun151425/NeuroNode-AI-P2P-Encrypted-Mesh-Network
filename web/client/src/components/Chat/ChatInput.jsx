@@ -22,9 +22,26 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
   const fileInputRef = useRef(null);
 
   // Enforcement state
-  const isBlocked = enforcement?.blacklisted || enforcement?.isQuarantined;
-  const isSlowChat = enforcement?.tier === 3;
-  const cooldown = enforcement?.cooldownRemaining || 0;
+  const isBlocked = enforcement?.blacklisted || enforcement?.isQuarantined || activeDevice?.isQuarantined;
+  const isSlowChat = enforcement?.tier === 3 || enforcement?.slowChatUntil != null;
+  const serverCooldown = enforcement?.cooldownRemaining || 0;
+  
+  const [localCooldown, setLocalCooldown] = useState(0);
+
+  useEffect(() => {
+    if (serverCooldown > 0) setLocalCooldown(serverCooldown);
+  }, [serverCooldown]);
+
+  useEffect(() => {
+    let timer;
+    if (localCooldown > 0) {
+      timer = setInterval(() => setLocalCooldown(c => Math.max(0, c - 1)), 1000);
+    }
+    return () => clearInterval(timer);
+  }, [localCooldown]);
+
+  const activeCooldown = localCooldown > 0 ? localCooldown : 0;
+  const isInputDisabled = isSending || isBlocked || (isSlowChat && activeCooldown > 0);
 
   useEffect(() => {
     if (activeIp && !isBlocked) {
@@ -34,13 +51,14 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-    if (!text.trim() || isSending || !activeIp || isBlocked) return;
+    if (!text.trim() || isInputDisabled || !activeIp) return;
 
     setIsSending(true);
     try {
       await onSendMessage(text, { isSpoiler, expiresIn: expiresIn || null });
       setText('');
       setIsSpoiler(false);
+      if (isSlowChat) setLocalCooldown(30);
     } catch (err) {
       console.error('Send error:', err);
     } finally {
@@ -82,7 +100,7 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
   };
 
   const handleSendFiles = async () => {
-    if (pendingFiles.length === 0 || isSending || !activeIp || isBlocked) return;
+    if (pendingFiles.length === 0 || isInputDisabled || !activeIp) return;
     setIsSending(true);
     try {
       if (pendingFiles.length === 1) {
@@ -91,6 +109,7 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
         await onSendBatchFiles(pendingFiles);
       }
       setPendingFiles([]);
+      if (isSlowChat) setLocalCooldown(30);
     } catch (err) {
       console.error('File send error:', err);
     } finally {
@@ -106,14 +125,18 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
       {isBlocked && (
         <div className="enforcement-input-banner" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 6, padding: '8px 12px', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#fca5a5' }}>
           <Lock size={14} />
-          <span>{enforcement?.blacklisted ? 'You are blacklisted — chat disabled' : 'Account quarantined — chat disabled'}</span>
+          <span>
+            {activeDevice?.isQuarantined 
+              ? '🚫 This account is quarantined. You cannot talk to them until the quarantine is lifted.' 
+              : enforcement?.blacklisted ? 'You are blacklisted — chat disabled' : 'Account quarantined — chat disabled'}
+          </span>
         </div>
       )}
-      {isSlowChat && (
-        <div className="enforcement-input-banner" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 6, padding: '6px 12px', margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: '#fbbf24' }}>
+      {!isBlocked && isSlowChat && (
+        <div className="enforcement-input-banner" style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 6, padding: '6px 12px', margin: '0 0 6px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: '0.75rem', color: '#fbbf24' }}>
           <AlertTriangle size={12} />
-          <span>Slow Chat: 1 msg / 30s</span>
-          {cooldown > 0 && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>⏳ {cooldown}s</span>}
+          <span>⚠️ This account is in mutual contact with an affected victim. Slow Mode (30s cooldown) is active to prevent potential spread.</span>
+          {activeCooldown > 0 && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>⏳ {activeCooldown}s</span>}
         </div>
       )}
 
@@ -122,12 +145,6 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
         <div className="chat-warning-bar" style={{ borderRadius: 6, margin: '0 0 6px' }}>
           <AlertTriangle size={14} />
           <span>⚠️ This user is compromised — chat restricted</span>
-        </div>
-      )}
-      {!isBlocked && (activeDevice?.blacklisted || activeDevice?.isQuarantined) && (
-        <div className="chat-warning-bar" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', color: '#fca5a5', borderRadius: 6, margin: '0 0 6px' }}>
-          <Lock size={14} />
-          <span>This user is currently blocked from receiving messages.</span>
         </div>
       )}
 
@@ -164,7 +181,7 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
           type="button"
           className="btn-icon text-muted"
           onClick={() => fileInputRef.current?.click()}
-          disabled={isSending || isBlocked}
+          disabled={isInputDisabled}
           title="Attach files"
         >
           <Paperclip size={20} />
@@ -181,7 +198,7 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
           type="button"
           className="btn-icon text-muted"
           onClick={handleClipboard}
-          disabled={isSending || isBlocked}
+          disabled={isInputDisabled}
           title="Send clipboard text"
         >
           <ClipboardPaste size={20} />
@@ -191,7 +208,7 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
           type="button"
           className={`btn-icon ${isSpoiler ? 'text-accent' : 'text-muted'}`}
           onClick={() => setIsSpoiler(!isSpoiler)}
-          disabled={isBlocked}
+          disabled={isInputDisabled}
           title="Mark as spoiler"
         >
           <EyeOff size={18} />
@@ -199,50 +216,49 @@ export const ChatInput = ({ activeIp, activeDevice, onSendMessage, onSendClipboa
 
         <button
           type="button"
-          className={`btn-icon ${expiresIn > 0 ? 'text-accent' : 'text-muted'}`}
+          className={`btn-icon ${showExpiry ? 'text-accent' : 'text-muted'}`}
           onClick={() => setShowExpiry(!showExpiry)}
-          disabled={isBlocked}
-          title="Set message expiry"
+          disabled={isInputDisabled}
+          title="Set auto-delete timer"
         >
           <Clock size={18} />
         </button>
 
         {showExpiry && (
-          <div className="expiry-dropdown">
+          <select 
+            className="expiry-select" 
+            value={expiresIn} 
+            onChange={(e) => { setExpiresIn(Number(e.target.value)); setShowExpiry(false); }}
+            disabled={isInputDisabled}
+          >
             {EXPIRY_OPTIONS.map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                className={`expiry-option ${expiresIn === opt.value ? 'active' : ''}`}
-                onClick={() => { setExpiresIn(opt.value); setShowExpiry(false); }}
-              >
-                {opt.label}
-              </button>
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
-          </div>
+          </select>
         )}
 
-        <textarea
-          id="chat-input-textarea"
-          className="chat-textarea scrollbar-hide"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={isBlocked ? 'Chat disabled' : isSlowChat && cooldown > 0 ? `Wait ${cooldown}s...` : 'Type a message...'}
-          disabled={isSending || isBlocked}
-          rows={1}
-        />
+        <div className="input-wrapper">
+          <textarea
+            id="chat-input-textarea"
+            className="chat-textarea scrollbar-hide"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={isBlocked ? "Chat disabled" : (isSlowChat && activeCooldown > 0) ? `Slow mode: wait ${activeCooldown}s...` : "Type a message..."}
+            disabled={isInputDisabled}
+            rows={1}
+          />
+        </div>
 
         <button
           type="submit"
-          className="btn-send glass-interactive"
-          disabled={!text.trim() || isSending || isBlocked || (isSlowChat && cooldown > 0)}
-          title="Send message"
+          className="btn-send text-accent"
+          disabled={!text.trim() || isInputDisabled}
+          title="Send"
         >
-          <Send size={18} />
+          <Send size={20} />
         </button>
       </form>
     </div>
   );
 };
-

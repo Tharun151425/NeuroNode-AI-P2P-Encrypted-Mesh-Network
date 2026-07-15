@@ -678,3 +678,117 @@
   .threat-report-card { padding: 8px; }
   .threat-report-body { font-size: 0.75rem; }
 }
+
+/* ─── AI Network Summary ────────────────────────────────────────────────── */
+
+.ai-summary-section {
+  border: 1px solid rgba(0, 240, 255, 0.15);
+}
+
+.ai-summary-content {
+  margin-top: -8px;
+}
+
+.ai-summary-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 20px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.ai-summary-status.healthy {
+  background: rgba(34, 197, 94, 0.12);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+}
+
+.ai-summary-status.danger {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  animation: dangerPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes dangerPulse {
+  0%, 100% { opacity: 0.8; }
+  50% { opacity: 1; }
+}
+
+.ai-summary-text {
+  font-size: 0.82rem;
+  line-height: 1.7;
+  color: #d1d5db;
+  margin: 0;
+}
+
+.ai-summary-text strong {
+  color: var(--text-primary);
+}
+
+.ai-summary-loading {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ai-summary-llm-detail {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: rgba(239, 68, 68, 0.06);
+  border-left: 3px solid #ef4444;
+  border-radius: 4px;
+}
+
+.ai-summary-llm-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
+.ai-summary-llm-detail p {
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: #fca5a5;
+  margin: 0;
+}
+
+/* ─── Reset Result Toast ─────────────────────────────────────────────────── */
+
+.reset-result-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  font-size: 0.8rem;
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  background: rgba(34, 197, 94, 0.08);
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.btn-danger-outline .spin,
+.graph-reset-btn .spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

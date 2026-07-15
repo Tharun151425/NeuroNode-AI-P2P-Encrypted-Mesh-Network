@@ -335,6 +335,8 @@ function App() {
                   transfers={transfers}
                   activeIp={activeIp}
                   isLoading={isChatLoading}
+                  activeDevice={activeDevice}
+                  enforcement={enforcement}
                 />
                 <ChatInput
                   activeIp={activeIp}
@@ -365,6 +367,7 @@ function App() {
             onInvite={inviteToGroup}
             onLeave={leaveGroup}
             selfIp={profile?.ip}
+            enforcement={enforcement}
           />
         )}
       </main>

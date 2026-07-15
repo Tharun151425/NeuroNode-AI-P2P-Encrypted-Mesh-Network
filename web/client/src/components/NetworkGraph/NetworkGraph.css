@@ -12,16 +12,67 @@
 }
 .network-svg:active { cursor: grabbing; }
 
+/* ─── Link Styles ──────────────────────────────────────────────────────────── */
+
 .graph-link {
   stroke: rgba(0, 240, 255, 0.12);
-  stroke-dasharray: 4 2;
 }
+
+.hub-link {
+  stroke: rgba(0, 240, 255, 0.10) !important;
+  stroke-dasharray: 3,6 !important;
+  stroke-width: 1 !important;
+}
+
+.comm-link {
+  stroke: rgba(0, 240, 255, 0.45) !important;
+  stroke-dasharray: none !important;
+}
+
+.quarantine-link {
+  stroke: rgba(239, 68, 68, 0.4) !important;
+  stroke-dasharray: 6,4 !important;
+  animation: quarantineLinkPulse 2s ease-in-out infinite;
+}
+
+.danger-link {
+  stroke: rgba(239, 68, 68, 0.6) !important;
+  stroke-dasharray: 4,4 !important;
+  animation: dangerPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes dangerPulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+@keyframes quarantineLinkPulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 0.7; }
+}
+
+/* ─── Node Styles ──────────────────────────────────────────────────────────── */
 
 .graph-node { cursor: pointer; }
 .graph-node:hover circle { filter: brightness(1.3); }
 
-/* ─── Blacklisted Node Animation ──────────────────────────────────────────── */
+/* Server Node */
+.server-node polygon {
+  animation: serverPulse 3s ease-in-out infinite;
+}
 
+@keyframes serverPulse {
+  0%, 100% { 
+    stroke-opacity: 0.8;
+    filter: drop-shadow(0 0 6px rgba(0, 240, 255, 0.3));
+  }
+  50% { 
+    stroke-opacity: 1;
+    filter: drop-shadow(0 0 14px rgba(0, 240, 255, 0.6));
+  }
+}
+
+/* Blacklisted Node Animation */
 .blacklisted-node circle {
   animation: blacklistPulse 1.2s ease-in-out infinite;
 }
@@ -44,13 +95,57 @@
   }
 }
 
-/* Status Bar */
+/* Quarantined Node */
+.quarantined-node circle {
+  animation: quarantinePulse 2s ease-in-out infinite;
+}
+
+@keyframes quarantinePulse {
+  0%, 100% { 
+    filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.3));
+  }
+  50% { 
+    filter: drop-shadow(0 0 12px rgba(239, 68, 68, 0.6));
+  }
+}
+
+/* Slow Chat Node */
+.slowchat-node circle {
+  animation: slowchatPulse 2.5s ease-in-out infinite;
+}
+
+@keyframes slowchatPulse {
+  0%, 100% { 
+    filter: drop-shadow(0 0 3px rgba(245, 158, 11, 0.2));
+  }
+  50% { 
+    filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.5));
+  }
+}
+
+/* Anomaly Node */
+.anomaly-node circle {
+  animation: anomalyPulse 2s ease-in-out infinite;
+}
+
+@keyframes anomalyPulse {
+  0%, 100% { 
+    filter: drop-shadow(0 0 3px rgba(249, 115, 22, 0.2));
+  }
+  50% { 
+    filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.5));
+  }
+}
+
+/* ─── Status Bar ───────────────────────────────────────────────────────────── */
+
 .graph-status-bar {
   position: absolute;
   top: var(--space-2);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
+  align-items: center;
   gap: var(--space-3);
   padding: 8px 20px;
   border-radius: var(--radius-pill);
@@ -65,6 +160,10 @@
   color: var(--text-muted);
 }
 
+.warning-item {
+  color: #f59e0b;
+}
+
 .status-dot-small {
   width: 6px;
   height: 6px;
@@ -73,12 +172,52 @@
 .status-dot-small.online { background: var(--accent-success); }
 .status-dot-small.offline { background: var(--accent-danger); }
 
-/* Node Info Panel */
+/* Reset Button */
+.graph-reset-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-pill);
+  color: #fca5a5;
+  font-size: 11px;
+  font-family: var(--font-body);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+.graph-reset-btn:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fef2f2;
+  transform: scale(1.03);
+}
+.graph-reset-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+.graph-reset-btn.resetting {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.5);
+}
+.graph-reset-btn .spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ─── Node Info Panel ──────────────────────────────────────────────────────── */
+
 .node-info-panel {
   position: absolute;
   bottom: var(--space-3);
   right: var(--space-3);
-  width: 280px;
+  width: 300px;
   padding: var(--space-2);
   border-radius: var(--radius-lg);
   z-index: 10;
@@ -87,6 +226,16 @@
 .node-info-panel.blacklisted-panel {
   border: 1px solid rgba(239, 68, 68, 0.3);
   box-shadow: 0 0 30px rgba(239, 68, 68, 0.15);
+}
+
+.node-info-panel.server-panel {
+  border: 1px solid rgba(0, 240, 255, 0.2);
+  box-shadow: 0 0 20px rgba(0, 240, 255, 0.1);
+}
+
+.node-info-panel.quarantine-panel {
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.1);
 }
 
 .node-info-panel h4 {
@@ -125,8 +274,9 @@
 .text-success { color: var(--accent-success); }
 .text-danger { color: var(--accent-danger); }
 .text-warning { color: #f59e0b; }
+.text-cyan { color: #00F0FF; }
 
-/* ─── Anomaly Score Bar (with dynamic color stages) ──────────────────────── */
+/* ─── Anomaly Score Bar ──────────────────────────────────────────────────── */
 
 .score-bar-container {
   position: relative;
@@ -151,7 +301,8 @@
   color: var(--text-muted);
 }
 
-/* Tier badge */
+/* ─── Tier badge ─────────────────────────────────────────────────────────── */
+
 .tier-badge {
   padding: 2px 8px;
   border-radius: var(--radius-sm);
@@ -188,10 +339,10 @@
   text-transform: uppercase;
 }
 
-/* Quarantine Alert Banner */
+/* ─── Quarantine Alert Banner ────────────────────────────────────────────── */
+
 .quarantine-alert-banner {
   position: absolute;
-  top: 60px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -205,6 +356,7 @@
   font-size: 13px;
   z-index: 20;
   animation: slideDown 0.3s var(--ease-out);
+  white-space: nowrap;
 }
 
 @keyframes slideDown {
@@ -212,18 +364,35 @@
   to { transform: translateX(-50%) translateY(0); opacity: 1; }
 }
 
-/* Legend */
+/* ─── Legend ──────────────────────────────────────────────────────────────── */
+
 .graph-legend {
   position: absolute;
   bottom: var(--space-3);
   left: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
+  gap: 5px;
+  padding: 12px 16px;
   border-radius: var(--radius-md);
-  font-size: 11px;
+  font-size: 10px;
   z-index: 10;
+  min-width: 140px;
+}
+
+.legend-title {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.legend-divider {
+  height: 1px;
+  background: var(--border-glass);
+  margin: 4px 0;
 }
 
 .legend-item {
@@ -237,6 +406,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .blacklisted-legend-dot {
@@ -246,9 +416,31 @@
   background: #1a0000;
   border: 2px solid #ef4444;
   animation: blacklistPulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
-/* Threat Report in Node Panel */
+/* Edge legend lines */
+.legend-line {
+  width: 20px;
+  height: 0;
+  flex-shrink: 0;
+  border-top: 2px solid;
+}
+.hub-legend {
+  border-top-style: dashed;
+  border-top-color: rgba(0, 240, 255, 0.3);
+}
+.comm-legend {
+  border-top-style: solid;
+  border-top-color: rgba(0, 240, 255, 0.6);
+}
+.danger-legend {
+  border-top-style: dashed;
+  border-top-color: rgba(239, 68, 68, 0.6);
+}
+
+/* ─── Threat Report in Node Panel ────────────────────────────────────────── */
+
 .threat-report-section {
   margin-top: 8px;
   padding-top: 8px;
@@ -273,18 +465,7 @@
   margin: 0;
 }
 
-/* Danger edges (quarantined connections) */
-.danger-link {
-  stroke: rgba(239, 68, 68, 0.6) !important;
-  stroke-dasharray: 8,4 !important;
-  animation: dangerPulse 1.5s ease-in-out infinite;
-}
-@keyframes dangerPulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 1; }
-}
-
-/* ─── Responsive for 2×2 demo ────────────────────────────────────────────── */
+/* ─── Responsive ─────────────────────────────────────────────────────────── */
 
 @media (max-width: 700px) {
   .graph-status-bar {
@@ -309,5 +490,9 @@
   .quarantine-alert-banner {
     font-size: 11px;
     padding: 6px 12px;
+  }
+  .graph-reset-btn {
+    font-size: 10px;
+    padding: 4px 10px;
   }
 }

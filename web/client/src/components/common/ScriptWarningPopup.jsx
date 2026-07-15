@@ -55,7 +55,7 @@ export const ScriptWarningPopup = ({ data, onDismiss }) => {
         <h3>Suspicious Files Detected</h3>
       </div>
       <p className="enforcement-banner-body">
-        ⚠️ <strong>{data.senderName}</strong> is sending suspicious script files.
+        ⚠️ <strong>{data.senderName}</strong> is spamming script files.
       </p>
       <div className="script-files-list">
         {(data.files || []).slice(0, 5).map((f, i) => (

@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getAdminStats, getAdminTraffic, resetLastHour, getAdminReports, adminReportAction, getAdminIncidents } from '../../services/api';
 import { useAnomaly } from '../../hooks/useAnomaly';
+import { useSocket } from '../../hooks/useSocket';
 import {
   BarChart3, Users, MessageSquare, FileText, Shield,
   AlertTriangle, Clock, Wifi, Server, Activity, RefreshCw,
-  Brain, Zap, Lock, Eye, Trash2, CheckCircle, XCircle
+  Brain, Zap, Lock, Eye, Trash2, CheckCircle, XCircle, Bot, RotateCcw
 } from 'lucide-react';
 import './AdminDashboard.css';
 
@@ -22,6 +23,8 @@ export const AdminDashboard = () => {
   const intervalRef = useRef(null);
 
   const { scores, mlOnline, detectionMode, quarantineAlerts, threatReports, atRiskIps } = useAnomaly();
+  const { socket } = useSocket();
+  const [resetResult, setResetResult] = useState(null);
 
   const fetchData = async () => {
     try {
@@ -44,11 +47,14 @@ export const AdminDashboard = () => {
   };
 
   const handleResetLastHour = async () => {
-    if (!window.confirm('Are you sure you want to clear the last hour of data (including bot accounts and traffic)?')) return;
+    if (!window.confirm('Are you sure you want to clear the last hour of data?\n\nThis will:\n• Clear all enforcement (blacklists, quarantines, slow chat)\n• Remove bot accounts created in the last hour\n• Delete recent traffic events\n• Resolve all active attack incidents')) return;
     setIsResetting(true);
+    setResetResult(null);
     try {
-      await resetLastHour();
+      const result = await resetLastHour();
+      setResetResult(result);
       await fetchData();
+      setTimeout(() => setResetResult(null), 8000);
     } catch (e) {
       alert('Failed to reset: ' + e.message);
     } finally {
@@ -72,6 +78,16 @@ export const AdminDashboard = () => {
     }
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
   }, [autoRefresh]);
+
+  // Auto-refresh when enforcement resets
+  useEffect(() => {
+    if (!socket) return;
+    const handleReset = () => {
+      setTimeout(fetchData, 1000);
+    };
+    socket.on('enforcement:reset', handleReset);
+    return () => socket.off('enforcement:reset', handleReset);
+  }, [socket]);
 
   if (loading) return <div className="admin-loading">Loading admin dashboard...</div>;
   if (error) return <div className="admin-error">Error: {error}</div>;
@@ -107,9 +123,10 @@ export const AdminDashboard = () => {
             className="btn-danger-outline"
             onClick={handleResetLastHour}
             disabled={isResetting}
+            title="Clear all enforcement, remove bot accounts from last hour, resolve incidents, restore network to clean state"
           >
-            <Trash2 size={14} />
-            {isResetting ? 'Resetting...' : 'Reset Last Hour'}
+            <RotateCcw size={14} className={isResetting ? 'spin' : ''} />
+            {isResetting ? 'Recalibrating...' : '🔄 Reset & Recalibrate'}
           </button>
           <span className="uptime-badge">
             <Server size={12} /> Uptime: {formatUptime(stats.serverUptime)}
@@ -152,6 +169,32 @@ export const AdminDashboard = () => {
         <StatCard icon={<FileText />} label="Files Transferred" value={overview.totalFiles} accent="#f59e0b" />
         <StatCard icon={<Shield />} label="Anomaly Rate" value={`${anomalyRate}%`} accent={parseFloat(anomalyRate) > 10 ? '#ef4444' : '#22c55e'} />
         <StatCard icon={<AlertTriangle />} label="Quarantined" value={overview.quarantined} accent={overview.quarantined > 0 ? '#ef4444' : '#22c55e'} />
+      </div>
+
+      {/* Reset Result Toast */}
+      {resetResult && (
+        <div className="reset-result-toast glass-panel">
+          <CheckCircle size={16} />
+          <span>
+            ✅ Network reset complete — {resetResult.devicesDeleted || 0} bot account{(resetResult.devicesDeleted || 0) !== 1 ? 's' : ''} removed, {resetResult.trafficDeleted || 0} traffic events cleared. All enforcement lifted.
+          </span>
+        </div>
+      )}
+
+      {/* 🤖 AI Network Summary — Always Visible */}
+      <div className="admin-chart-card glass-panel ai-summary-section">
+        <h3><Brain size={16} /> 🤖 AI Network Intelligence Summary</h3>
+        <div className="ai-summary-content">
+          <AISummaryText
+            stats={stats}
+            quarantineAlerts={quarantineAlerts}
+            scores={scores}
+            anomalyRate={anomalyRate}
+            atRiskCount={atRiskCount}
+            incidents={incidents}
+            reports={reports}
+          />
+        </div>
       </div>
 
       {/* 💥 Blast Radius Visualization */}
@@ -505,3 +548,67 @@ function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+// ─── AI Summary Component — Always visible, context-aware ───────────────────
+
+const AISummaryText = ({ stats, quarantineAlerts, scores, anomalyRate, atRiskCount, incidents, reports }) => {
+  if (!stats) return <p className="ai-summary-loading">Analyzing network telemetry...</p>;
+
+  const { overview } = stats;
+  const activeIncidents = (incidents || []).filter(i => i.status === 'active');
+  const pendingReports = (reports || []).filter(r => r.status === 'pending');
+  const flaggedNodes = scores.filter(s => s.score > 0.5);
+  const hasActiveAttack = quarantineAlerts.length > 0 || activeIncidents.length > 0;
+
+  // Generate contextual summary
+  if (hasActiveAttack) {
+    const primaryAlert = quarantineAlerts[0];
+    const primaryIncident = activeIncidents[0];
+    const attackType = primaryIncident?.attackType || primaryAlert?.type || 'cyber attack';
+    const hackerName = primaryIncident?.hackerName || 'unknown attacker';
+    const targetName = primaryIncident?.targetName || primaryAlert?.ip || 'network';
+
+    return (
+      <div className="ai-summary-alert">
+        <div className="ai-summary-status danger">
+          <AlertTriangle size={14} />
+          <span>THREAT DETECTED</span>
+        </div>
+        <p className="ai-summary-text">
+          <strong>⚠️ Active {attackType.toUpperCase()} attack detected.</strong> Threat actor "{hackerName}" is targeting "{targetName}". 
+          The Neural Pipeline has identified {flaggedNodes.length} flagged node{flaggedNodes.length !== 1 ? 's' : ''} with 
+          anomaly rate at {anomalyRate}%. Automated enforcement cascade has been triggered — 
+          {quarantineAlerts.length} quarantined, {atRiskCount} at-risk contacts placed under monitoring. 
+          {pendingReports.length > 0 ? ` ${pendingReports.length} user report${pendingReports.length !== 1 ? 's' : ''} pending admin review.` : ''}
+          {' '}Blast radius analysis shows {atRiskCount} first-layer contacts affected with slow chat restrictions.
+        </p>
+        {primaryIncident?.llmSummary && (
+          <div className="ai-summary-llm-detail">
+            <span className="ai-summary-llm-label">🤖 Detailed Analysis</span>
+            <p>{primaryIncident.llmSummary}</p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Normal operation
+  return (
+    <div className="ai-summary-normal">
+      <div className="ai-summary-status healthy">
+        <Shield size={14} />
+        <span>NETWORK HEALTHY</span>
+      </div>
+      <p className="ai-summary-text">
+        Network operating normally. <strong>{overview.onlineCount}</strong> peer{overview.onlineCount !== 1 ? 's' : ''} online across {overview.totalDevices} registered devices. 
+        <strong> {overview.totalMessages.toLocaleString()}</strong> messages exchanged, <strong>{overview.totalFiles}</strong> files transferred. 
+        Anomaly rate at <strong>{anomalyRate}%</strong> — {parseFloat(anomalyRate) < 5 ? 'within normal parameters' : 'slightly elevated, monitoring'}. 
+        {flaggedNodes.length > 0 
+          ? ` ${flaggedNodes.length} node${flaggedNodes.length !== 1 ? 's' : ''} flagged for elevated activity — under continuous monitoring by Isolation Forest + ST-GNN detection engine.`
+          : ' All nodes showing healthy behavioral patterns. No anomalies detected by the Neural Pipeline.'
+        }
+        {pendingReports.length > 0 && ` ${pendingReports.length} pending user report${pendingReports.length !== 1 ? 's' : ''} awaiting admin review.`}
+      </p>
+    </div>
+  );
+};

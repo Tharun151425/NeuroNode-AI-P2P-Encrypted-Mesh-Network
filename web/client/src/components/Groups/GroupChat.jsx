@@ -10,7 +10,8 @@ export const GroupChat = ({
   onDeleteMessage,
   onInvite,
   onLeave,
-  selfIp
+  selfIp,
+  enforcement
 }) => {
   const [text, setText] = useState('');
   const [showInvite, setShowInvite] = useState(false);
@@ -39,11 +40,34 @@ export const GroupChat = ({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Enforcement state
+  const isBlocked = enforcement?.blacklisted || enforcement?.isQuarantined;
+  const isSlowChat = enforcement?.tier === 3 || enforcement?.slowChatUntil != null;
+  const serverCooldown = enforcement?.cooldownRemaining || 0;
+  
+  const [localCooldown, setLocalCooldown] = useState(0);
+
+  useEffect(() => {
+    if (serverCooldown > 0) setLocalCooldown(serverCooldown);
+  }, [serverCooldown]);
+
+  useEffect(() => {
+    let timer;
+    if (localCooldown > 0) {
+      timer = setInterval(() => setLocalCooldown(c => Math.max(0, c - 1)), 1000);
+    }
+    return () => clearInterval(timer);
+  }, [localCooldown]);
+
+  const activeCooldown = localCooldown > 0 ? localCooldown : 0;
+  const isInputDisabled = isBlocked || (isSlowChat && activeCooldown > 0);
+
   const handleSend = (e) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() || isInputDisabled) return;
     onSendMessage(text.trim());
     setText('');
+    if (isSlowChat) setLocalCooldown(30);
   };
 
   const handleInvite = async (e) => {
@@ -268,16 +292,29 @@ export const GroupChat = ({
       </div>
 
       {/* Input */}
+      {isBlocked && (
+        <div className="group-input glass-panel" style={{ background: 'rgba(239,68,68,0.1)', color: '#fca5a5', padding: '12px', textAlign: 'center' }}>
+          <Shield size={16} style={{ display: 'inline', marginRight: 8, verticalAlign: 'middle' }} />
+          <span>{enforcement?.blacklisted ? 'You are blacklisted — chat disabled' : 'Account quarantined — chat disabled'}</span>
+        </div>
+      )}
+      {!isBlocked && isSlowChat && (
+        <div className="group-input glass-panel" style={{ background: 'rgba(245,158,11,0.1)', color: '#fbbf24', padding: '8px 12px', fontSize: '0.8rem', textAlign: 'center' }}>
+          <span>⚠️ Your account is restricted. Slow Chat Mode: 1 message per 30s.</span>
+        </div>
+      )}
+
       <form className="group-input glass-panel" onSubmit={handleSend}>
         <input
           type="text"
-          placeholder={`Message #${group.name}...`}
+          placeholder={isBlocked ? "Chat disabled" : (isSlowChat && activeCooldown > 0) ? `Slow mode: wait ${activeCooldown}s...` : `Message #${group.name}...`}
           value={text}
           onChange={e => setText(e.target.value)}
           className="input-glass"
           maxLength={2000}
+          disabled={isInputDisabled}
         />
-        <button type="submit" className="btn-send" disabled={!text.trim()}>
+        <button type="submit" className="btn-send" disabled={!text.trim() || isInputDisabled}>
           <Send size={16} />
         </button>
       </form>
